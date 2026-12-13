@@ -1,0 +1,656 @@
+/* Administration screens: Hosts & Agents, Users & Access, Audit Log, System Health. */
+
+.adm-h1 {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+}
+
+/* A card that holds a table. `clip` rounds the corners without becoming a scroll container,
+   so sticky headers still stick to the page. */
+.adm-table-card {
+  overflow: clip;
+}
+.adm-table-card .table tbody tr {
+  cursor: default;
+}
+.adm-cell-2 {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.3;
+  padding: 6px 0;
+}
+.adm-cell-2 small {
+  font-size: var(--text-caption);
+  color: var(--label-2);
+}
+.adm-actor {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-width: 0;
+}
+.adm-tile-sm {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+}
+.adm-tile-sm svg {
+  width: 13px;
+  height: 13px;
+}
+.adm-muted-cell {
+  color: var(--label-2);
+  white-space: nowrap;
+}
+.adm-wrap-cell {
+  white-space: normal;
+  color: var(--label-2);
+  padding-top: 8px !important;
+  padding-bottom: 8px !important;
+  min-width: 160px;
+}
+.adm-nowrap {
+  white-space: nowrap;
+}
+.adm-menu-col {
+  width: 44px;
+  text-align: right;
+}
+
+/* Sub-lines that stand in for a hidden column on narrower windows. */
+.adm-sub {
+  display: none;
+}
+
+/* ================= Hosts & Agents ================= */
+.adm-inspector {
+  margin-top: var(--s-4);
+  animation: rise-in var(--t-med) var(--ease-out) both;
+}
+.adm-inspector__head {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  padding: var(--s-4) var(--s-4) var(--s-3);
+  flex-wrap: wrap;
+}
+.adm-inspector__body {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  border-top: 1px solid var(--separator);
+}
+.adm-inspector__col {
+  padding: var(--s-4);
+  min-width: 0;
+}
+.adm-inspector__col + .adm-inspector__col {
+  border-left: 1px solid var(--separator);
+}
+.adm-kv {
+  display: grid;
+  grid-template-columns: 124px minmax(0, 1fr);
+  row-gap: 9px;
+  column-gap: var(--s-3);
+  margin-top: var(--s-3);
+}
+.adm-kv dt {
+  color: var(--label-2);
+}
+.adm-kv dd {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.adm-posture {
+  display: grid;
+  gap: var(--s-3);
+  margin-top: var(--s-3);
+}
+.adm-posture li {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  column-gap: var(--s-2);
+  align-items: start;
+}
+.adm-posture svg {
+  width: 16px;
+  height: 16px;
+  margin-top: 1px;
+  color: var(--green-text);
+}
+.adm-posture small {
+  display: block;
+  color: var(--label-2);
+  font-size: var(--text-footnote);
+}
+
+/* Add Host: step indicator */
+.adm-steps {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  margin-bottom: var(--s-5);
+  color: var(--label-3);
+  font-size: var(--text-footnote);
+  font-weight: 500;
+}
+.adm-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.adm-step__num {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--fill-3);
+  color: var(--label-2);
+  font-size: var(--text-caption);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.adm-step__num svg {
+  width: 11px;
+  height: 11px;
+  stroke-width: 3;
+}
+.adm-step.is-current {
+  color: var(--label-1);
+}
+.adm-step.is-current .adm-step__num {
+  background: var(--accent);
+  color: var(--label-on-accent);
+}
+.adm-step.is-done .adm-step__num {
+  background: var(--accent-wash-strong);
+  color: var(--accent-text);
+}
+.adm-step__rule {
+  flex: 1;
+  height: 1px;
+  min-width: 12px;
+  background: var(--separator-strong);
+}
+.adm-form {
+  display: grid;
+  gap: var(--s-4);
+}
+.adm-form__pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--s-4);
+}
+.adm-hint--error {
+  color: var(--red-text);
+}
+.adm-token-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  font-size: var(--text-footnote);
+  color: var(--label-2);
+}
+.adm-token-note svg {
+  width: 13px;
+  height: 13px;
+}
+.adm-install-head {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  margin: var(--s-5) 0 var(--s-2);
+}
+.adm-banner-round {
+  margin-top: var(--s-4);
+  border-radius: var(--r-md);
+  overflow: hidden;
+}
+.adm-wait {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--s-2);
+  padding: var(--s-8) var(--s-4) var(--s-6);
+  text-align: center;
+}
+.adm-wait__icon {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  margin-bottom: var(--s-2);
+  border-radius: 50%;
+  background: var(--fill-3);
+  color: var(--label-2);
+  transition:
+    background var(--t-slow),
+    color var(--t-slow);
+}
+.adm-wait__icon svg {
+  width: 26px;
+  height: 26px;
+}
+.adm-wait__icon.is-ok {
+  background: var(--green-wash);
+  color: var(--green-text);
+  animation: pop-in var(--t-slow) var(--ease-spring) both;
+}
+.adm-wait__list {
+  display: grid;
+  gap: 6px;
+  margin-top: var(--s-4);
+  text-align: left;
+  font-size: var(--text-footnote);
+  color: var(--label-2);
+}
+.adm-wait__list li {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+.adm-wait__list svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.adm-wait__list .is-ok {
+  color: var(--label-1);
+}
+.adm-wait__list .is-ok svg {
+  color: var(--green-text);
+}
+
+/* ================= Users & Access ================= */
+.adm-users {
+  display: grid;
+  grid-template-columns: 380px minmax(0, 1fr);
+  gap: var(--s-5);
+  align-items: start;
+}
+.adm-users__left {
+  display: grid;
+  gap: var(--s-5);
+  min-width: 0;
+}
+.adm-userlist__head {
+  display: grid;
+  gap: var(--s-2);
+  padding: var(--s-3);
+  border-bottom: 1px solid var(--separator);
+}
+.adm-userlist__head .segmented {
+  display: flex;
+}
+.adm-userlist__head .segmented__item {
+  flex: 1;
+  min-width: auto; /* equal widths, but an item keeps its whole label rather than an ellipsis */
+  padding: 0 6px;
+}
+.adm-userlist {
+  padding: var(--s-2);
+}
+.adm-userrow {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 10px;
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: var(--r-md);
+  text-align: left;
+  transition: background var(--t-fast);
+}
+.adm-userrow + .adm-userrow {
+  margin-top: 1px;
+}
+.adm-userrow:hover {
+  background: var(--fill-4);
+}
+.adm-userrow.is-selected {
+  background: var(--accent-wash);
+}
+.adm-userrow__name {
+  font-weight: 600;
+  line-height: 1.25;
+}
+.adm-userrow__email {
+  font-size: var(--text-caption);
+  color: var(--label-2);
+  line-height: 1.3;
+}
+.adm-userrow__meta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 3px;
+  font-size: var(--text-caption);
+  color: var(--label-3);
+  white-space: nowrap;
+}
+.adm-userrow.is-dim .adm-userrow__name,
+.adm-userrow.is-dim .avatar {
+  opacity: 0.55;
+}
+.adm-person {
+  display: flex;
+  align-items: center;
+  gap: var(--s-4);
+  padding: var(--s-5);
+  flex-wrap: wrap;
+}
+.adm-person__id {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+  font-size: var(--text-footnote);
+  color: var(--label-2);
+}
+.adm-person__id svg {
+  width: 13px;
+  height: 13px;
+}
+.adm-block {
+  padding: var(--s-4) var(--s-5) var(--s-5);
+  border-top: 1px solid var(--separator);
+}
+.adm-block__head {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  margin-bottom: var(--s-3);
+  flex-wrap: wrap;
+}
+.adm-roles {
+  display: grid;
+  gap: 5px;
+  margin-top: var(--s-3);
+  font-size: var(--text-footnote);
+  color: var(--label-3);
+}
+.adm-roles li.is-current {
+  color: var(--label-1);
+}
+.adm-roles b {
+  display: inline-block;
+  min-width: 64px;
+  font-weight: 600;
+}
+.adm-access {
+  display: grid;
+  gap: var(--s-3);
+}
+.adm-access .group {
+  box-shadow: inset 0 0 0 1px var(--separator);
+  background: var(--fill-4);
+}
+.adm-access .group__row {
+  min-height: 40px;
+}
+.adm-access__child {
+  padding-left: 44px;
+  min-height: 34px !important;
+}
+.adm-access__child::before {
+  left: 44px !important;
+}
+.adm-note-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s-2);
+  padding: var(--s-3) var(--s-4);
+  border-radius: var(--r-md);
+  background: var(--fill-4);
+  color: var(--label-2);
+  font-size: var(--text-footnote);
+}
+.adm-note-row svg {
+  width: 14px;
+  height: 14px;
+  margin-top: 2px;
+  flex: none;
+}
+.adm-checklist {
+  display: grid;
+  gap: 2px;
+  max-height: 180px;
+  overflow-y: auto;
+  padding: 4px;
+  border-radius: var(--r-md);
+  box-shadow: inset 0 0 0 1px var(--separator-strong);
+}
+.adm-checklist label {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-height: 30px;
+  padding: 0 8px;
+  border-radius: var(--r-sm);
+}
+.adm-checklist label:hover {
+  background: var(--fill-4);
+}
+
+/* ================= Audit Log ================= */
+.adm-dayhead td {
+  position: sticky;
+  top: 30px;
+  z-index: 1;
+  height: 28px !important;
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
+  background: color-mix(in srgb, var(--bg-elevated) 92%, var(--label-1));
+  font-size: var(--text-caption);
+  font-weight: 600;
+  color: var(--label-2);
+  letter-spacing: 0.02em;
+}
+.adm-audit td {
+  height: 44px;
+}
+.adm-foot {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+.adm-foot svg {
+  width: 13px;
+  height: 13px;
+  flex: none;
+}
+
+/* ================= System Health ================= */
+.adm-overall {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  padding: var(--s-4);
+  flex-wrap: wrap;
+}
+.adm-overall > svg {
+  width: 26px;
+  height: 26px;
+  color: var(--green-text);
+  flex: none;
+}
+.adm-overall.is-warn > svg {
+  color: var(--orange-text);
+}
+.adm-pipeline {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 22px;
+}
+.adm-stage {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  padding: var(--s-3);
+  min-width: 0;
+}
+.adm-stage__name {
+  font-weight: 600;
+  line-height: 1.25;
+}
+.adm-stage__facts {
+  display: grid;
+  gap: 2px;
+  margin-top: 2px;
+  font-size: var(--text-caption);
+  color: var(--label-2);
+  line-height: 1.35;
+}
+/* Connector: a hairline through the gap, ending in a small chevron. */
+.adm-stage:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: calc(100% + 4px);
+  width: 13px;
+  height: 1px;
+  background: var(--separator-strong);
+}
+.adm-stage:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: calc(100% + 11px);
+  width: 5px;
+  height: 5px;
+  border: solid var(--label-3);
+  border-width: 1.5px 1.5px 0 0;
+  transform: translateY(-50%) rotate(45deg);
+}
+.adm-stream {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+}
+.adm-stream__usage {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+.adm-stream__facts {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--s-3);
+  padding-top: var(--s-3);
+  border-top: 1px solid var(--separator);
+}
+.adm-fact small {
+  display: block;
+  font-size: var(--text-caption);
+  color: var(--label-2);
+}
+.adm-consumer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) repeat(3, auto);
+  align-items: center;
+  column-gap: var(--s-4);
+  padding: var(--s-2) var(--s-3);
+  border-radius: var(--r-md);
+  background: var(--fill-4);
+}
+.adm-consumer .adm-fact {
+  text-align: right;
+}
+.adm-ready-icon {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  color: var(--green-text);
+}
+.adm-ready-icon.is-off {
+  color: var(--label-3);
+}
+.adm-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--s-4) var(--s-4) var(--s-3);
+  min-width: 0;
+}
+.adm-stat__label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.adm-stat__label svg {
+  width: 13px;
+  height: 13px;
+  color: var(--orange-text);
+}
+.adm-stat__unit {
+  margin-left: 3px;
+  font-size: var(--text-footnote);
+  font-weight: 500;
+  color: var(--label-2);
+  letter-spacing: 0;
+}
+
+/* ================= Narrower windows ================= */
+@media (max-width: 1240px) {
+  .adm-col-wide {
+    display: none;
+  }
+  .adm-sub {
+    display: block;
+  }
+  .adm-pipeline {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .adm-stage:nth-child(3n)::before,
+  .adm-stage:nth-child(3n)::after {
+    display: none;
+  }
+}
+@media (max-width: 1080px) {
+  .adm-users {
+    grid-template-columns: 300px minmax(0, 1fr);
+    gap: var(--s-4);
+  }
+  .adm-stream__facts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 900px) {
+  .adm-users {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .adm-inspector__body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .adm-inspector__col + .adm-inspector__col {
+    border-left: 0;
+    border-top: 1px solid var(--separator);
+  }
+  .adm-form__pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 700px) {
+  .adm-pipeline {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .adm-stage::before,
+  .adm-stage::after {
+    display: none !important;
+  }
+  .adm-consumer {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    row-gap: var(--s-2);
+  }
+  .adm-consumer > :first-child {
+    grid-column: 1 / -1;
+  }
+  .adm-consumer .adm-fact {
+    text-align: left;
+  }
+}

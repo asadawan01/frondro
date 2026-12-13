@@ -1,0 +1,17 @@
+# LF on every host: buf writes LF, and proto-check compares bytes exactly (spec MVP-M1-P01 D11).
+*.go    text eol=lf
+*.proto text eol=lf
+*.sh    text eol=lf
+# Gate tests parse Markdown with LF-only regexes (internal/skeleton/skeleton_test.go:270), so
+# a CRLF checkout under core.autocrlf=true fails them.
+*.md    text eol=lf
+# Generated sre/v1 code (L2-M3-P02 D20): proto-check compares it byte for byte, so LF on every host too.
+apps/sre-agent/src/observability/** text eol=lf
+apps/web/src/gen/**                 text eol=lf
+# Bundled IBM Plex faces (L2-M3-W08 D21): binary, and the licence stays LF so it is byte-identical to IBM's.
+*.woff2                    binary
+apps/web/app/fonts/OFL.txt text eol=lf
+# The private export pipeline's pattern and path lists (L2-M4-X06 D8): a stray CR stops a pattern or pathspec matching.
+release/** text eol=lf
+# The MCP server's icon (L2-M4-B09 D4): go:embed sends its bytes, so LF on every host.
+apps/backend/internal/mcp/*.svg text eol=lf

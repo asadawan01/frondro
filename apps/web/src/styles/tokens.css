@@ -1,0 +1,340 @@
+/*
+ * Design tokens: the whole theme. Every stylesheet is written against these roles, never raw
+ * values. The palette is the owner's v0 design (🔶11, L2_DESIGN.md §6.8): light "Paper" and dark
+ * "Graphite" with an amber accent, mapped onto the app's role names, with every text pair at
+ * 4.5:1 or more (L2-M3-W08; the pair contract is src/styles/theme.test.ts).
+ *
+ * Direction: a native desktop tool (Console, Activity Monitor, Mail), not a marketing page.
+ * Quiet surfaces, hairline separators, one accent, colour reserved for state.
+ *
+ * Dark values are declared twice on purpose: the media query follows the OS, and the
+ * [data-theme] scope is the viewer's own choice, which must win in both directions.
+ */
+
+:root {
+  color-scheme: light;
+
+  /* ---- Type ---- */
+  --font-ui: var(--font-plex-sans), -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text",
+    "Segoe UI", system-ui, sans-serif;
+  --font-mono: var(--font-plex-mono), "SF Mono", ui-monospace, "Cascadia Code", Menlo, Consolas, monospace;
+
+  --text-caption: 11px;
+  --text-footnote: 12px;
+  --text-body: 13px; /* the desktop control size; everything defaults to this */
+  --text-callout: 14px;
+  --text-headline: 15px;
+  --text-title3: 17px;
+  --text-title2: 22px;
+  --text-title1: 28px;
+  --text-large: 34px;
+
+  /* ---- Space: a 4px grid ---- */
+  --s-1: 4px;
+  --s-2: 8px;
+  --s-3: 12px;
+  --s-4: 16px;
+  --s-5: 20px;
+  --s-6: 24px;
+  --s-8: 32px;
+  --s-10: 40px;
+  --s-12: 48px;
+
+  /* ---- Shape ---- */
+  --r-xs: 4px;
+  --r-sm: 6px; /* controls */
+  --r-md: 8px; /* list rows, inputs */
+  --r-lg: 12px; /* cards */
+  --r-xl: 16px; /* sheets */
+  --r-pill: 999px;
+
+  /* ---- Layout ---- */
+  /* The sidebar's width (L1-M5-W07 D12): `SIDEBAR_WIDTH` in src/lib/sidebarWidth.ts mirrors these four. */
+  --sidebar-w-min: 240px; /* SIDEBAR_WIDTH.min */
+  --sidebar-w-default: 300px; /* SIDEBAR_WIDTH.default */
+  --sidebar-w-max: 480px; /* SIDEBAR_WIDTH.max */
+  --sidebar-w-cap: 40vw; /* SIDEBAR_WIDTH.cap: 40 % of the window */
+  --sidebar-w: var(--sidebar-w-default); /* the viewer's preference: the pre-paint script and the resizer override it on <html> */
+  --sidebar-handle-w: 6px;
+  --toolbar-h: 52px;
+  --log-row-h: 21px; /* row pitch incl. the 1 px hairline (L1-M5-W09 D3); `ROW_HEIGHT` in LogViewer.tsx mirrors all three */
+  --log-wrap-pad: 3px; /* L1-M5-W09 D3: block padding on entries in wrap mode, which are measured */
+  --log-font: 12px;
+
+  /* ---- Motion ---- */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in-out: cubic-bezier(0.45, 0, 0.25, 1);
+  --ease-spring: cubic-bezier(0.34, 1.4, 0.5, 1);
+  --t-fast: 120ms;
+  --t-med: 220ms;
+  --t-slow: 360ms;
+
+  /* ---- Surfaces (v0 "Paper"; spec L2-M3-W08 §6.2 maps v0's names onto these) ---- */
+  --bg-window: #fbfaf7; /* v0 --surface: top bar, cards, sheets, Quick Open */
+  --bg-sidebar: #f1efea; /* v0 --sidebar, opaque */
+  --bg-sidebar-solid: #f1efea;
+  --bg-grouped: #e9e7e1; /* v0 --window: the page plane, the deepest */
+  --bg-elevated: #fbfaf7; /* cards, popovers, sheets */
+  --bg-toolbar: #fbfaf7;
+  --bg-scrim: #1b1a1747;
+  --bg-log: #fbfaf7;
+  --bg-log-gutter: #fbfaf7;
+  --canvas: #fbfaf7;
+  --panel: #f4f2ed;
+  --composer: #ffffff; /* inputs, menus */
+  --code: #efede7;
+
+  /* ---- Fills (translucent): hover, active, track and thumb. Only --label-1/--body-ink sit on them,
+     except --fill-3/--fill-4 over a control plane (the contract in src/styles/theme.test.ts). ---- */
+  --fill-1: rgba(107, 103, 93, 0.16);
+  --fill-2: rgba(107, 103, 93, 0.11);
+  --fill-3: rgba(107, 103, 93, 0.07);
+  --fill-4: rgba(107, 103, 93, 0.045);
+
+  /* ---- Ink ---- */
+  --label-1: #1b1a17; /* v0 --ink */
+  --body-ink: #3b3933;
+  --label-2: #69655c; /* v0 --muted, darkened for 4.5:1 on --red-wash (W08 F4) */
+  --label-3: #69655c;
+  --label-4: #8a857a; /* decorative only: icons, chevrons, separator glyphs; never text */
+  --label-on-accent: #fbfaf7; /* v0 --accent-ink */
+
+  --separator: #e7e4dc; /* v0 --dim-edge */
+  --separator-strong: #d9d5cb; /* v0 --edge: borders */
+  --hatch: #c9c4b7;
+
+  /* ---- Accent: amber ink, a near-black primary fill, a soft amber wash for hover and selection ---- */
+  --accent: #9c5306; /* v0 --accent, darkened for 4.5:1 on --accent-soft and every plane (W08 F1) */
+  --accent-hover: #8a4905;
+  --accent-pressed: #7a4004;
+  --accent-text: #9c5306;
+  --accent-fill: #1b1a17;
+  --accent-wash: #f6e6cf; /* v0 --accent-soft */
+  --accent-wash-strong: #f6e6cf;
+  --selection: #f6e6cf; /* selected row: accent text on the soft wash */
+  --selection-inactive: #f4f2ed;
+  --focus-ring: #9c5306;
+  --signal: #9a5408; /* v0 --signal, darkened for 4.5:1 on --signal-soft and --surface (the issue's fix, W08 F2) */
+  --signal-soft: #f6e6cf;
+  --info: #3b5f86;
+
+  /* ---- State. *-fill paints marks, *-text is legible as text, *-wash tints a surface.
+     State is never carried by colour alone: every use pairs it with an icon or a word. ---- */
+  --green-fill: #2f6b45; /* v0 --complete */
+  --green-text: #2f6b45;
+  --green-wash: #e1eee4;
+  --orange-fill: #9a4a12; /* v0 --warning */
+  --orange-text: #9a4a12;
+  --orange-wash: #f8e7d6;
+  --red-fill: #b03a2e; /* v0 --danger */
+  --red-text: #b03a2e;
+  --red-wash: #f7e0dc;
+  --yellow-fill: #9a5408; /* the signal family */
+  --yellow-text: #9a5408;
+  --yellow-wash: #f6e6cf;
+  --gray-fill: #69655c;
+  --gray-text: #69655c;
+  --gray-wash: #f4f2ed;
+  --purple-fill: #8a4a8f; /* v0 --series-tx */
+  --purple-text: #8a4a8f;
+  --purple-wash: #f3e8f3;
+
+  /* ---- Log viewer ---- */
+  --log-text: #3b3933; /* v0 .log-row is body ink */
+  --log-dim: #69655c;
+  /* History's stderr hits: the row edge, wash and tag, and the volume bars (L2-M3-W12) */
+  --log-stderr-bar: #b03a2e;
+  --log-stderr-wash: rgba(176, 58, 46, 0.055);
+  --log-stderr-text: #b03a2e;
+  --log-hover: #f4f2ed;
+  --log-match: rgba(255, 204, 0, 0.45);
+  --log-match-active: #ff9500;
+  --log-match-active-text: #1b1a17; /* .hit--active's ink: the active fill is bright in both themes (L2-M3-W11 D5) */
+  --log-level-error: #b03a2e;
+  --log-level-warn: #9a4a12;
+  --log-level-info: #3b5f86;
+  --log-level-debug: #6b675d;
+  --level-trace: #6b675d; /* v0's trace, darkened for 4.5:1 (the issue's fix, W08 F3): equals debug */
+  /* L1-M5-W08 (🔶16): the row cue by parsed level — error bar and wash, warn bar, dimmed debug/trace text */
+  --log-error-bar: #b03a2e;
+  --log-error-wash: rgba(176, 58, 46, 0.055);
+  --log-warn-bar: #9a4a12;
+  --log-debug-text: #6b675d;
+  /* L1-M5-W09 (🔶16): entry separation — a shade on alternate entries and a hairline under each */
+  --log-row-shade: rgba(107, 103, 93, 0.045);
+  --log-row-rule: rgba(107, 103, 93, 0.14);
+  /* HOTFIX log-time-colour: the time of day in the row's gutter (the date keeps --log-dim). Violet is
+     the one hue no level, state, match or selection uses; ≥ 4.5:1 on plain, shaded, hover, error and selected rows. */
+  --log-time: #6e4ab8;
+
+  /* ---- Charts. Categorical slots are used in this fixed order and follow the entity,
+     never its rank. Validated with the dataviz palette checker against the old surfaces; since
+     L2-M3-W11 (D6) the container dashboard reads v0's metric series below, and these ordinal
+     slots serve only the other screens (the sparkline default, the SRE markers, roadmap); History reads
+     --series-stdout (L2-M3-W12 D7). ---- */
+  --chart-surface: #fbfaf7;
+  --chart-grid: #e5e2da;
+  --chart-axis: #d9d5cb;
+  --series-1: #2a78d6;
+  --series-2: #eb6834;
+  --series-3: #1baf7a;
+  --series-4: #eda100;
+  --series-5: #e87ba4;
+  --series-6: #008300;
+  --series-7: #4a3aa7;
+  --series-8: #e34948;
+  --series-muted: #b9c6d8; /* de-emphasised history in a sparkline */
+  --series-stdout: #3b5f86; /* History's stdout bars; v0 has no stream series, so this is its slate (L2-M3-W12 D7) */
+  /* v0's metric series: the container's strip, Stats tab and history panel, and the SRE canvas (L2-M3-W11 D6;
+     each line ≥ 3:1 on the chart planes, theme.test.ts W11-V2). The -max roles are not wired: max lines are the avg's role at 0.5. */
+  --series-cpu: #3b5f86;
+  --series-cpu-max: #b7c6d8;
+  --series-memory: #c26a0a;
+  --series-memory-max: #ecc99a;
+  --series-rx: #2f6b45;
+  --series-rx-max: #a9c9b3;
+  --series-tx: #8a4a8f;
+  --series-tx-max: #d6bdd8;
+
+  /* Appearance thumbnails (Settings): fixed pictures of Paper and Graphite, the same in every theme; each equals
+     the named role in its own theme (L2-M3-W12 D5; theme.test.ts W12-R2). */
+  --thumb-paper-window: #fbfaf7; /* Paper --bg-window */
+  --thumb-paper-side: #f1efea; /* Paper --bg-sidebar */
+  --thumb-paper-ink: #c9c4b7; /* Paper --hatch */
+  --thumb-paper-ink-strong: #8a857a; /* Paper --label-4 */
+  --thumb-paper-accent: #9c5306; /* Paper --accent */
+  --thumb-paper-danger: #b03a2e; /* Paper --red-fill */
+  --thumb-graphite-window: #151513; /* Graphite --bg-window */
+  --thumb-graphite-side: #111110; /* Graphite --bg-sidebar */
+  --thumb-graphite-ink: #3d3b36; /* Graphite --hatch */
+  --thumb-graphite-ink-strong: #6f6c64; /* Graphite --label-4 */
+  --thumb-graphite-accent: #eaa54c; /* Graphite --accent */
+  --thumb-graphite-danger: #f2705f; /* Graphite --red-fill */
+
+  /* ---- Brand mark (L2 🔶12, 🔶14; L2-M3-W15): frondro's fern shield, one colour in every theme.
+     Declared here only and never in the dark scopes (theme.test.ts W08-T4 FIXED, W15-T4); the
+     reference is docs/issues/frondro-brand/frondro-mark.svg. Mark only: never a text or accent colour. */
+  --brand-mark: #9f8329;
+
+  /* ---- The ChatGPT mark (L2-M4-W18 D1): OpenAI's approved logo files are pure black and pure white,
+     so the mark is #000000 here and #ffffff in both dark scopes. Only .sre-mark uses it (theme.test.ts
+     W18-T2). Mark only: never a text, surface or accent colour. ---- */
+  --chatgpt-mark: #000000;
+
+  /* ---- Elevation ---- */
+  --shadow: #2a221414;
+  --shadow-card: 0 0 0 1px rgba(42, 34, 20, 0.05), 0 1px 2px rgba(42, 34, 20, 0.04);
+  --shadow-raised: 0 0 0 1px rgba(42, 34, 20, 0.06), 0 2px 6px rgba(42, 34, 20, 0.06), 0 8px 24px rgba(42, 34, 20, 0.06);
+  --shadow-popover: 0 0 0 1px rgba(42, 34, 20, 0.08), 0 4px 12px rgba(42, 34, 20, 0.08), 0 16px 48px rgba(42, 34, 20, 0.16);
+  --shadow-sheet: 0 0 0 1px rgba(42, 34, 20, 0.1), 0 24px 80px rgba(42, 34, 20, 0.3);
+  --shadow-control: 0 0 0 0.5px rgba(42, 34, 20, 0.12), 0 1px 1.5px rgba(42, 34, 20, 0.1);
+  --blur: saturate(180%) blur(20px);
+}
+
+/* prettier-ignore */
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) {
+    color-scheme: dark;
+    --bg-window: #151513; --bg-sidebar: #111110; --bg-sidebar-solid: #111110;
+    --bg-grouped: #0d0d0c; --bg-elevated: #151513; --bg-toolbar: #151513;
+    --bg-scrim: #000000a6; --bg-log: #151513; --bg-log-gutter: #151513;
+    --canvas: #151513; --panel: #1b1a18; --composer: #1d1c1a; --code: #0f0f0e;
+    --fill-1: rgba(143, 139, 129, 0.3); --fill-2: rgba(143, 139, 129, 0.22);
+    --fill-3: rgba(143, 139, 129, 0.14); --fill-4: rgba(143, 139, 129, 0.09);
+    --label-1: #edebe5; --body-ink: #c8c5bc; --label-2: #98948b; --label-3: #98948b; --label-4: #6f6c64;
+    --label-on-accent: #151513;
+    --chatgpt-mark: #ffffff; /* L2-M4-W18 */
+    --separator: #222120; --separator-strong: #2b2a26; --hatch: #3d3b36;
+    --accent: #eaa54c; --accent-hover: #efb46a; --accent-pressed: #f3c388; --accent-text: #eaa54c; --accent-fill: #edebe5;
+    --accent-wash: #3a2a14; --accent-wash-strong: #3a2a14;
+    --selection: #3a2a14; --selection-inactive: #1b1a18; --focus-ring: #eaa54c;
+    --signal: #eaa54c; --signal-soft: #33250f; --info: #95b4d6;
+    --green-fill: #86c79c; --green-text: #86c79c; --green-wash: #1a2a1f;
+    --orange-fill: #f08c52; --orange-text: #f08c52; --orange-wash: #36200f;
+    --red-fill: #f2705f; --red-text: #f2705f; --red-wash: #3a1914;
+    --yellow-fill: #eaa54c; --yellow-text: #eaa54c; --yellow-wash: #33250f;
+    --gray-fill: #98948b; --gray-text: #98948b; --gray-wash: #1b1a18;
+    --purple-fill: #c9a0d0; --purple-text: #c9a0d0; --purple-wash: #2c1f2e;
+    --log-text: #c8c5bc; --log-dim: #98948b; --log-stderr-bar: #f2705f;
+    --log-stderr-wash: rgba(242, 112, 95, 0.09); --log-stderr-text: #f2705f;
+    --log-hover: #1b1a18; --log-match: rgba(255, 214, 10, 0.2); --log-match-active: #ff9f0a; --log-match-active-text: #1b1a17;
+    --log-level-error: #f2705f; --log-level-warn: #f08c52; --log-level-info: #95b4d6; --log-level-debug: #98948b;
+    --level-trace: #98948b;
+    --log-error-bar: #f2705f; --log-error-wash: rgba(242, 112, 95, 0.09); --log-warn-bar: #f08c52; --log-debug-text: #98948b;
+    --log-row-shade: rgba(237, 235, 229, 0.03); --log-row-rule: rgba(237, 235, 229, 0.07); /* L1-M5-W09 (🔶16) */
+    --log-time: #b19af0; /* HOTFIX log-time-colour */
+    --chart-surface: #151513; --chart-grid: #23221f; --chart-axis: #2b2a26;
+    --series-1: #3987e5; --series-2: #d95926; --series-3: #199e70; --series-4: #c98500;
+    --series-5: #d55181; --series-6: #008300; --series-7: #9085e9; --series-8: #e66767; --series-muted: #46536a;
+    --series-stdout: #95b4d6; /* L2-M3-W12 D7 */
+    --series-cpu: #95b4d6; --series-cpu-max: #3a4a5c; --series-memory: #eaa54c; --series-memory-max: #5a4122;
+    --series-rx: #86c79c; --series-rx-max: #2f4a37; --series-tx: #c9a0d0; --series-tx-max: #4e3a52;
+    --thumb-paper-window: #fbfaf7; --thumb-paper-side: #f1efea; --thumb-paper-ink: #c9c4b7; --thumb-paper-ink-strong: #8a857a; --thumb-paper-accent: #9c5306; --thumb-paper-danger: #b03a2e; /* L2-M3-W12 D5 */
+    --thumb-graphite-window: #151513; --thumb-graphite-side: #111110; --thumb-graphite-ink: #3d3b36; --thumb-graphite-ink-strong: #6f6c64; --thumb-graphite-accent: #eaa54c; --thumb-graphite-danger: #f2705f;
+    --shadow: #00000066;
+    --shadow-card: 0 0 0 1px rgba(237, 235, 229, 0.06);
+    --shadow-raised: 0 0 0 1px rgba(237, 235, 229, 0.08), 0 8px 24px rgba(0, 0, 0, 0.4);
+    --shadow-popover: 0 0 0 1px rgba(237, 235, 229, 0.12), 0 16px 48px rgba(0, 0, 0, 0.55);
+    --shadow-sheet: 0 0 0 1px rgba(237, 235, 229, 0.12), 0 24px 80px rgba(0, 0, 0, 0.7);
+    --shadow-control: 0 0 0 0.5px rgba(237, 235, 229, 0.14), 0 1px 1.5px rgba(0, 0, 0, 0.4);
+  }
+}
+
+/* prettier-ignore */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg-window: #151513; --bg-sidebar: #111110; --bg-sidebar-solid: #111110;
+  --bg-grouped: #0d0d0c; --bg-elevated: #151513; --bg-toolbar: #151513;
+  --bg-scrim: #000000a6; --bg-log: #151513; --bg-log-gutter: #151513;
+  --canvas: #151513; --panel: #1b1a18; --composer: #1d1c1a; --code: #0f0f0e;
+  --fill-1: rgba(143, 139, 129, 0.3); --fill-2: rgba(143, 139, 129, 0.22);
+  --fill-3: rgba(143, 139, 129, 0.14); --fill-4: rgba(143, 139, 129, 0.09);
+  --label-1: #edebe5; --body-ink: #c8c5bc; --label-2: #98948b; --label-3: #98948b; --label-4: #6f6c64;
+  --label-on-accent: #151513;
+  --chatgpt-mark: #ffffff; /* L2-M4-W18 */
+  --separator: #222120; --separator-strong: #2b2a26; --hatch: #3d3b36;
+  --accent: #eaa54c; --accent-hover: #efb46a; --accent-pressed: #f3c388; --accent-text: #eaa54c; --accent-fill: #edebe5;
+  --accent-wash: #3a2a14; --accent-wash-strong: #3a2a14;
+  --selection: #3a2a14; --selection-inactive: #1b1a18; --focus-ring: #eaa54c;
+  --signal: #eaa54c; --signal-soft: #33250f; --info: #95b4d6;
+  --green-fill: #86c79c; --green-text: #86c79c; --green-wash: #1a2a1f;
+  --orange-fill: #f08c52; --orange-text: #f08c52; --orange-wash: #36200f;
+  --red-fill: #f2705f; --red-text: #f2705f; --red-wash: #3a1914;
+  --yellow-fill: #eaa54c; --yellow-text: #eaa54c; --yellow-wash: #33250f;
+  --gray-fill: #98948b; --gray-text: #98948b; --gray-wash: #1b1a18;
+  --purple-fill: #c9a0d0; --purple-text: #c9a0d0; --purple-wash: #2c1f2e;
+  --log-text: #c8c5bc; --log-dim: #98948b; --log-stderr-bar: #f2705f;
+  --log-stderr-wash: rgba(242, 112, 95, 0.09); --log-stderr-text: #f2705f;
+  --log-hover: #1b1a18; --log-match: rgba(255, 214, 10, 0.2); --log-match-active: #ff9f0a; --log-match-active-text: #1b1a17;
+  --log-level-error: #f2705f; --log-level-warn: #f08c52; --log-level-info: #95b4d6; --log-level-debug: #98948b;
+  --level-trace: #98948b;
+  --log-error-bar: #f2705f; --log-error-wash: rgba(242, 112, 95, 0.09); --log-warn-bar: #f08c52; --log-debug-text: #98948b;
+  --log-row-shade: rgba(237, 235, 229, 0.03); --log-row-rule: rgba(237, 235, 229, 0.07); /* L1-M5-W09 (🔶16) */
+  --log-time: #b19af0; /* HOTFIX log-time-colour */
+  --chart-surface: #151513; --chart-grid: #23221f; --chart-axis: #2b2a26;
+  --series-1: #3987e5; --series-2: #d95926; --series-3: #199e70; --series-4: #c98500;
+  --series-5: #d55181; --series-6: #008300; --series-7: #9085e9; --series-8: #e66767; --series-muted: #46536a;
+  --series-stdout: #95b4d6; /* L2-M3-W12 D7 */
+  --series-cpu: #95b4d6; --series-cpu-max: #3a4a5c; --series-memory: #eaa54c; --series-memory-max: #5a4122;
+  --series-rx: #86c79c; --series-rx-max: #2f4a37; --series-tx: #c9a0d0; --series-tx-max: #4e3a52;
+  --thumb-paper-window: #fbfaf7; --thumb-paper-side: #f1efea; --thumb-paper-ink: #c9c4b7; --thumb-paper-ink-strong: #8a857a; --thumb-paper-accent: #9c5306; --thumb-paper-danger: #b03a2e; /* L2-M3-W12 D5 */
+  --thumb-graphite-window: #151513; --thumb-graphite-side: #111110; --thumb-graphite-ink: #3d3b36; --thumb-graphite-ink-strong: #6f6c64; --thumb-graphite-accent: #eaa54c; --thumb-graphite-danger: #f2705f;
+  --shadow: #00000066;
+  --shadow-card: 0 0 0 1px rgba(237, 235, 229, 0.06);
+  --shadow-raised: 0 0 0 1px rgba(237, 235, 229, 0.08), 0 8px 24px rgba(0, 0, 0, 0.4);
+  --shadow-popover: 0 0 0 1px rgba(237, 235, 229, 0.12), 0 16px 48px rgba(0, 0, 0, 0.55);
+  --shadow-sheet: 0 0 0 1px rgba(237, 235, 229, 0.12), 0 24px 80px rgba(0, 0, 0, 0.7);
+  --shadow-control: 0 0 0 0.5px rgba(237, 235, 229, 0.14), 0 1px 1.5px rgba(0, 0, 0, 0.4);
+}
+
+/* Log density is a viewer preference (Settings > Log Viewer). */
+:root[data-log-density="compact"] {
+  --log-row-h: 19px; /* ROW_HEIGHT.compact, the hairline included (L1-M5-W09 D3) */
+  --log-wrap-pad: 2px;
+  --log-font: 11.5px;
+}
+:root[data-log-density="roomy"] {
+  --log-row-h: 25px; /* ROW_HEIGHT.roomy, the hairline included (L1-M5-W09 D3) */
+  --log-wrap-pad: 4px;
+  --log-font: 13px;
+}

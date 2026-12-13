@@ -1,0 +1,65 @@
+# ---- Secrets & local config ----
+.env
+.env.local
+*.local
+# hostctl state (HOSTCTL_STATE_DIR default): seeds, .creds, dev CA keys. Unanchored: a run from
+# any directory (go test runs in the package dir) is covered.
+.hostctl/
+# The backend's native-run MCP token store (BACKEND_MCP_TOKEN_FILE): hashes, never committed (spec L1-M7-B21 D4).
+.backend-state/
+
+# ---- Go ----
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+/apps/backend/bin/
+/apps/agent/bin/
+vendor/
+
+# ---- Node / Next.js ----
+node_modules/
+.next/
+out/
+.turbo/
+*.tsbuildinfo
+.pnpm-store/
+
+# ---- Python (apps/sre-agent, L2-M3-I02) ----
+.venv/
+__pycache__/
+*.py[cod]
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+
+# ---- Build & tooling ----
+/dist/
+/build/
+coverage/
+*.log
+
+# ---- Runtime data (docker compose volumes) ----
+/deploy/docker-compose/data/
+/deploy/nats/data/
+
+# ---- Workflow transient state ----
+LOOP_STATE.md
+
+# ---- OS ----
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# NOTE: generated protobuf code is COMMITTED on purpose: packages/generated-proto (Go),
+# apps/sre-agent/src/observability (Python) and apps/web/src/gen (TypeScript) -- see
+# docs/mvp/MVP_DESIGN.md and spec L2-M3-P02 D19. `make proto-check` regenerates into a
+# temp dir and fails on any difference, so committed stubs can never go stale.
+
+# frondro brand kit (docs/issues/frondro-brand.md): the brand book, board and mockups stay local, 23 MB of rasters
+docs/issues/frondro-brand/logfern-brand-book.pdf
+docs/issues/frondro-brand/logfern-brand-board.png
+docs/issues/frondro-brand/mockups/

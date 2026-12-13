@@ -1,0 +1,74 @@
+syntax = "proto3";
+
+package observability.messaging.v1;
+
+import "observability/messaging/v1/telemetry.proto";
+
+option go_package = "github.com/asadawan01/frondro/packages/generated-proto/observability/messaging/v1;messagingv1";
+
+// Log archive payloads (L1 🔶22; L1_SCOPE.md §3.3.6, §3.4.18; ARCHITECTURE.md §6.9). Messages
+// only: no RPC services (§54 #4). Every field below is permanent once committed; change additively.
+//
+// Two roots, each leading with schema_version = 1 (writers set 1). ArchiveLogBatch is published by
+// an agent on obs.archive.logs.<host_id>.<container_id> into JetStream OBS_ARCHIVE and consumed by
+// the archiver. ArchiveState is one host's document in the KV bucket OBS_ARCHIVE_STATE (key =
+// host_id), written only by the archiver and read by that host's agent and by the backend.
+// Unlike telemetry.proto's durable roots, neither carries an id in field 2: a batch is
+// duplicate-safe by its content-derived Nats-Msg-Id and by the archiver's per-(container, stream)
+// high-water mark on the line key (timestamp_unix_nano, ordinal); a state document is replaced
+// whole. ArchiveLogEntry and ArchiveContainer are element types, versioned by their root.
+
+// ArchiveLogBatch is consecutive lines of one container, in the order its collector read them.
+message ArchiveLogBatch {
+  uint32 schema_version = 1;
+  string host_id = 2; // equals the subject's host token
+  string container_id = 3; // full 64-hex id; equals the subject's container token
+  ArchiveContainer container = 4; // read when the read (re)opened; set on every batch with entries, unset on a removal marker
+  repeated ArchiveLogEntry entries = 5; // read order; within each stream, keys strictly increase; empty only on a removal marker
+  int64 removed_unix_nano = 6; // removal marker: when the container was seen destroyed (Docker's destroy time, or when the agent found it gone); set only with no entries, after the container's last batch; 0 otherwise
+}
+
+// ArchiveLogEntry is one archived line, or one piece of a line cut at the agent's bound. Its key
+// within its container is (stream, timestamp_unix_nano, ordinal).
+message ArchiveLogEntry {
+  int64 timestamp_unix_nano = 1; // the source timestamp Docker reported (archive reads request it)
+  LogEntry.Stream stream = 2; // STREAM_STDOUT or STREAM_STDERR; never unspecified
+  uint32 ordinal = 3; // index among this stream's lines with the same timestamp, in file order
+  bytes data = 4; // raw output without its trailing newline; never assumed to be UTF-8
+  bool split = 5; // one piece of a longer line; pieces share the timestamp, consecutive ordinals
+}
+
+// ArchiveContainer is a container's identity metadata, read from ContainerInspect.
+message ArchiveContainer {
+  string name = 1; // without the leading slash
+  string image = 2; // the image reference it was created from
+  string compose_project = 3; // label com.docker.compose.project; "" when absent
+  string compose_service = 4; // label com.docker.compose.service; "" when absent
+  uint32 compose_number = 5; // label com.docker.compose.container-number; 0 when absent or invalid
+  bool compose_oneoff = 6; // label com.docker.compose.oneoff is "True"
+  int64 created_unix_nano = 7;
+  int64 started_unix_nano = 8; // State.StartedAt; 0 when it never started
+}
+
+// ArchiveState is one host's archive document: resume cursors and inventory (L1_SCOPE.md §3.4.18).
+message ArchiveState {
+  // Cursor is the key of the newest line of one stream that the store holds.
+  message Cursor {
+    int64 timestamp_unix_nano = 1;
+    uint32 ordinal = 2;
+  }
+  // ContainerRecord is one archived container.
+  message ContainerRecord {
+    string container_id = 1; // full 64-hex id
+    Cursor stdout = 2; // unset: no stdout line archived
+    Cursor stderr = 3; // unset: no stderr line archived
+    ArchiveContainer container = 4; // from its newest archived batch
+    int64 first_archived_unix_nano = 5; // source timestamp of its oldest line the store holds
+    int64 last_archived_unix_nano = 6; // source timestamp of its newest line the store holds
+    int64 removed_unix_nano = 7; // when it was seen destroyed; 0 while it exists
+  }
+  uint32 schema_version = 1;
+  string host_id = 2; // equals the key
+  int64 updated_unix_nano = 3; // when the archiver wrote this document
+  repeated ContainerRecord containers = 4; // containers with lines still in retention; any order
+}

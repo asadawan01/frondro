@@ -1,0 +1,174 @@
+syntax = "proto3";
+
+package observability.messaging.v1;
+
+import "observability/messaging/v1/telemetry.proto";
+
+option go_package = "github.com/asadawan01/frondro/packages/generated-proto/observability/messaging/v1;messagingv1";
+
+// Core NATS request/reply payloads exchanged between the backend and one agent
+// (ARCHITECTURE.md §6.2, §6.3). Messages only: this architecture defines no RPC
+// services (§54 #4). Every field below is permanent once committed; change additively.
+
+// ErrorCode is the closed failure taxonomy shared by every control reply
+// (MVP_DESIGN.md §10, decision 5). ERROR_CODE_UNSPECIFIED is the value on every success.
+// A consumer treats a number it does not recognise as an unclassified failure.
+enum ErrorCode {
+  ERROR_CODE_UNSPECIFIED = 0;
+  ERROR_CODE_CONTAINER_NOT_FOUND = 1;
+  ERROR_CODE_CONTAINER_NOT_RUNNING = 2;
+  ERROR_CODE_DOCKER_UNAVAILABLE = 3;
+  ERROR_CODE_LIMIT_EXCEEDED = 4;
+  ERROR_CODE_INVALID_REQUEST = 5;
+}
+
+// ContainerState is the normalized container lifecycle state (ARCHITECTURE.md §5.1).
+enum ContainerState {
+  CONTAINER_STATE_UNSPECIFIED = 0;
+  CONTAINER_STATE_CREATED = 1;
+  CONTAINER_STATE_RUNNING = 2;
+  CONTAINER_STATE_PAUSED = 3;
+  CONTAINER_STATE_RESTARTING = 4;
+  CONTAINER_STATE_REMOVING = 5;
+  CONTAINER_STATE_EXITED = 6;
+  CONTAINER_STATE_DEAD = 7;
+}
+
+message GetHostInfoRequest {
+  string request_id = 1;
+}
+
+// HostInfo answers GetHostInfoRequest.
+message HostInfo {
+  ErrorCode error_code = 1;
+  string error_message = 2;
+  string docker_version = 3; // engine version, e.g. 27.3.1
+  string os = 4; // e.g. Ubuntu 24.04.1 LTS
+  string architecture = 5; // e.g. x86_64
+  uint32 containers_total = 6;
+  uint32 containers_running = 7;
+  uint32 containers_paused = 8;
+  uint32 containers_stopped = 9;
+}
+
+message ListContainersRequest {
+  string request_id = 1;
+}
+
+// ListContainersResponse answers ListContainersRequest.
+message ListContainersResponse {
+  ErrorCode error_code = 1;
+  string error_message = 2;
+  repeated ContainerSummary containers = 3;
+}
+
+message GetContainerRequest {
+  string request_id = 1;
+  string container_id = 2;
+}
+
+// ContainerSummary is one normalized container in a listing.
+message ContainerSummary {
+  string container_id = 1; // full 64-hex id
+  string name = 2; // without the leading slash
+  string image = 3;
+  ContainerState state = 4;
+  string status = 5; // human-readable, e.g. Up 3 hours; may be empty
+  int64 created_at_unix_nano = 6; // 0 when unknown
+}
+
+// ContainerDetail answers GetContainerRequest.
+message ContainerDetail {
+  ErrorCode error_code = 1;
+  string error_message = 2;
+  ContainerSummary container = 3;
+  int64 started_at_unix_nano = 4; // 0 when never started
+  int64 finished_at_unix_nano = 5; // 0 unless it has exited
+  int32 exit_code = 6; // meaningful only when state is EXITED or DEAD
+}
+
+message StartStreamRequest {
+  string request_id = 1;
+  string requester_id = 2;
+  string host_id = 3;
+  string container_id = 4;
+  string stream_type = 5; // "logs" or "stats"
+  uint32 lease_seconds = 6;
+  uint32 tail_lines = 7; // logs only
+  bool include_stdout = 8;
+  bool include_stderr = 9;
+  bool include_timestamps = 10;
+}
+
+message RenewStreamRequest {
+  string request_id = 1;
+  string requester_id = 2;
+  string host_id = 3;
+  string container_id = 4;
+  string stream_type = 5;
+  uint32 lease_seconds = 6;
+}
+
+message StopStreamRequest {
+  string request_id = 1;
+  string requester_id = 2;
+  string host_id = 3;
+  string container_id = 4;
+  string stream_type = 5;
+}
+
+// StreamControlResponse answers StartStreamRequest, RenewStreamRequest and StopStreamRequest.
+message StreamControlResponse {
+  bool accepted = 1;
+  string stream_generation = 2;
+  ErrorCode error_code = 3;
+  string error_message = 4;
+}
+
+// TailLogsRequest asks one agent for a bounded, one-shot, non-following read of a container's
+// most recent output (ARCHITECTURE.md §42.2 step 3; MVP_SCOPE.md §3.3). It opens no stream,
+// takes no lease and mints no generation. The subject binds the host.
+message TailLogsRequest {
+  string request_id = 1;
+  string requester_id = 2;
+  string container_id = 3; // full 64-hex id
+  uint32 tail_lines = 4; // 0 = the agent's DEFAULT_TAIL_LINES; above the agent's maximum is clamped
+  int64 until_unix_nano = 5; // upper bound on Docker's timestamp, passed as the daemon's until; 0 = none
+  bool include_stdout = 6; // both false means both, as in StartStreamRequest
+  bool include_stderr = 7;
+}
+
+// TailEntry is one line of a TailLogsResponse. It carries no sequence and no stream_generation:
+// a backfilled line sits outside every generation's sequence space.
+message TailEntry {
+  int64 timestamp_unix_nano = 1; // the source timestamp Docker reported; 0 when none
+  LogEntry.Stream stream = 2;
+  bytes data = 3; // raw output without its trailing newline; never assumed to be UTF-8
+  bool data_truncated = 4; // data is only the start of the line: cut to the agent's per-line bound
+}
+
+// TailLogsResponse answers TailLogsRequest.
+message TailLogsResponse {
+  ErrorCode error_code = 1;
+  string error_message = 2;
+  repeated TailEntry entries = 3; // oldest first
+  bool truncated = 4; // the oldest entries were dropped to fit the entry-count or reply-size bound
+}
+
+// GetStatsWindowRequest asks one agent for a container's recent stats window: the samples its
+// always-on sampler holds in memory (ARCHITECTURE.md §6.2; L1_SCOPE.md §3.3.5). It opens no
+// stream, takes no lease and mints no generation. The subject binds the host.
+message GetStatsWindowRequest {
+  string request_id = 1;
+  string requester_id = 2;
+  string container_id = 3; // full 64-hex id; anything else is INVALID_REQUEST
+}
+
+// GetStatsWindowResponse answers GetStatsWindowRequest. A container the agent does not sample
+// is a success with no samples.
+message GetStatsWindowResponse {
+  ErrorCode error_code = 1;
+  string error_message = 2;
+  repeated ContainerStats samples = 3; // oldest first; the first may carry no rates
+  bool truncated = 4; // the oldest samples were dropped to fit the sample-count or reply-size bound
+}

@@ -1,0 +1,40 @@
+{
+  "source": "contextOut (archivetools.go:69-80; render.go:99-107); docs/mcp.md:297",
+  "result": {
+    "hostId": "host_01",
+    "containerId": "14c2529eb4498c5d1ffd6915d05bf58a91bdda796af59f41d480d11c099d0479",
+    "containerName": "api",
+    "lines": [
+      {
+        "message": "",
+        "kind": "divider",
+        "containerId": "d399067903e5fe9b002728c17a49bb31c57d01405748ecbbd4b7d3564f6e3d8c"
+      },
+      {
+        "timestamp": "2026-11-26T09:59:53.400000004Z",
+        "stream": "stderr",
+        "message": "WARN slow query on orders: 812ms"
+      },
+      {
+        "timestamp": "2026-11-26T09:59:55.500000005Z",
+        "stream": "stdout",
+        "message": "POST /api/orders 201 in 44.0ms"
+      },
+      {
+        "timestamp": "2026-11-26T09:59:57.600000006Z",
+        "stream": "stderr",
+        "message": "ERROR payment gateway timeout after 5000ms"
+      },
+      {
+        "timestamp": "2026-11-26T09:59:58.700000007Z",
+        "stream": "stdout",
+        "message": "GET /health 200 in 0.9ms"
+      }
+    ],
+    "anchor": 3,
+    "omitted": 0,
+    "olderCursor": "eyJoIjoiaG9zdF8wMSIsInMiOjE3NjQxNTExOTB9",
+    "newerCursor": "eyJoIjoiaG9zdF8wMSIsInMiOjE3NjQxNTEyMDB9",
+    "unsearched": []
+  }
+}

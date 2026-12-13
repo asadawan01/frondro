@@ -1,0 +1,1155 @@
+/* The shared control set. One look per control, used everywhere. The look is v0's primitives,
+   menus and sheets (L2-M3-W08), on the app's class names; every colour comes from tokens.css. */
+
+/* ================= Buttons ================= */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--separator-strong);
+  border-radius: var(--r-sm);
+  font-size: var(--text-body);
+  font-weight: 600;
+  white-space: nowrap;
+  background: var(--bg-window);
+  color: var(--label-1);
+  transition:
+    background var(--t-fast) var(--ease-out),
+    border-color var(--t-fast) var(--ease-out),
+    transform var(--t-fast);
+  user-select: none;
+}
+.btn:hover {
+  background: var(--accent-wash);
+}
+.btn:active {
+  transform: scale(0.98);
+}
+.btn svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.btn[disabled] {
+  color: var(--label-2);
+  pointer-events: none;
+}
+.btn--primary {
+  border-color: transparent;
+  background: var(--accent-fill);
+  color: var(--label-on-accent);
+}
+.btn--primary:hover {
+  background: var(--accent-fill);
+  filter: brightness(1.08);
+}
+.btn--primary[disabled] {
+  border-color: var(--separator-strong);
+  background: var(--canvas);
+}
+.btn--danger {
+  color: var(--red-text);
+}
+.btn--danger:hover {
+  background: var(--red-wash);
+}
+.btn--danger-solid {
+  border-color: transparent;
+  background: var(--red-fill);
+  color: var(--bg-window);
+}
+.btn--danger-solid:hover {
+  background: var(--red-fill);
+  filter: brightness(1.08);
+}
+.btn--ghost {
+  border-color: transparent;
+  background: transparent;
+  color: var(--label-2);
+}
+.btn--ghost:hover {
+  background: var(--accent-wash);
+  color: var(--label-1);
+}
+.btn--link {
+  border: 0;
+  background: none;
+  color: var(--accent-text);
+  padding: 0;
+  height: auto;
+}
+.btn--link:hover {
+  background: none;
+  text-decoration: underline;
+}
+.btn--lg {
+  height: 36px;
+  padding: 0 14px;
+  border-radius: var(--r-md);
+  font-size: var(--text-callout);
+}
+.btn--block {
+  width: 100%;
+}
+
+/* Toolbar icon button: borderless until hovered (v0 `btn-ghost btn-icon`). */
+.icon-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--r-sm);
+  color: var(--label-2);
+  transition:
+    background var(--t-fast) var(--ease-out),
+    color var(--t-fast) var(--ease-out);
+  flex: none;
+}
+.icon-btn svg {
+  width: 16px;
+  height: 16px;
+}
+.icon-btn:hover {
+  background: var(--accent-wash);
+  color: var(--label-1);
+}
+.icon-btn[aria-pressed="true"],
+.icon-btn.is-on {
+  background: var(--accent-wash);
+  color: var(--accent-text);
+}
+.icon-btn[disabled] {
+  opacity: 0.35;
+  pointer-events: none;
+}
+
+/* ================= Fields ================= */
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.field__label {
+  font-size: var(--text-footnote);
+  font-weight: 700;
+  color: var(--label-1);
+}
+.field__hint {
+  font-size: var(--text-footnote);
+  color: var(--label-2);
+}
+.input,
+.select {
+  height: 28px;
+  width: 100%;
+  padding: 0 10px;
+  border: 1px solid var(--separator-strong);
+  border-radius: var(--r-md);
+  background: var(--composer);
+  color: var(--label-1);
+}
+.input::placeholder {
+  color: var(--label-2);
+  opacity: 1;
+}
+.input--lg {
+  height: 40px;
+  padding: 0 14px;
+  font-size: var(--text-headline);
+}
+.input.is-invalid {
+  border-color: var(--red-fill);
+}
+.select {
+  appearance: none;
+  padding-right: 28px;
+}
+/* `Select` wraps the element so its chevron is an inline lucide icon (D8 ii), not a data URI. */
+.select-wrap {
+  position: relative;
+  display: inline-flex;
+  width: 100%;
+  min-width: 0;
+}
+.select-wrap > svg {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  width: 14px;
+  height: 14px;
+  translate: 0 -50%;
+  pointer-events: none;
+  color: var(--label-4);
+}
+
+/* Search field: an opaque well, magnifier, clear button. */
+.search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 28px;
+  min-width: 0;
+  border: 1px solid var(--separator-strong);
+  border-radius: var(--r-md);
+  background: var(--composer);
+}
+.search:focus-within {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+.search > svg {
+  position: absolute;
+  left: 8px;
+  width: 14px;
+  height: 14px;
+  color: var(--label-3);
+  pointer-events: none;
+}
+.search input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0 8px 0 28px;
+  border: 0;
+  background: transparent;
+  outline: none;
+}
+.search input::placeholder {
+  color: var(--label-3);
+  opacity: 1;
+}
+.search__clear {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--label-3);
+  color: var(--bg-window);
+}
+.search__clear svg {
+  width: 10px;
+  height: 10px;
+  stroke-width: 3;
+}
+.search__adornment {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-right: 4px;
+  color: var(--label-3);
+  font-size: var(--text-caption);
+  white-space: nowrap;
+}
+
+/* ================= Segmented control (v0 `.seg`) ================= */
+.segmented {
+  position: relative;
+  display: inline-flex;
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid var(--separator-strong);
+  border-radius: var(--r-md);
+  background: var(--canvas);
+  user-select: none;
+  flex: none;
+  /* Never wider than its parent, and the items may shrink below their text, so nothing spills
+     past the border whatever the font, zoom or count width; only the label gives way, with an
+     ellipsis, and the count and icon stay whole. Where the items fit, the layout is unchanged. */
+  max-width: 100%;
+  min-width: 0;
+}
+.segmented__item {
+  position: relative;
+  z-index: 1;
+  flex: 0 1 auto;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 9px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  font-size: var(--text-footnote);
+  font-weight: 700;
+  color: var(--label-2);
+  white-space: nowrap;
+  transition: color var(--t-fast) var(--ease-out);
+}
+.segmented__item svg {
+  flex: none;
+  width: 13px;
+  height: 13px;
+}
+.segmented__label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.segmented__item:hover {
+  color: var(--label-1);
+}
+.segmented__item[aria-checked="true"] {
+  color: var(--accent-text);
+  background: var(--bg-window);
+  border-color: var(--separator-strong);
+  box-shadow: 0 1px 2px var(--shadow);
+}
+.segmented__count {
+  flex: none;
+  color: var(--label-3);
+  font-variant-numeric: tabular-nums;
+  font-weight: 400;
+}
+
+/* ================= Switch ================= */
+.switch {
+  position: relative;
+  display: inline-block;
+  width: 30px;
+  height: 18px;
+  border: 1px solid var(--separator-strong);
+  border-radius: var(--r-pill);
+  background: var(--canvas);
+  transition: background var(--t-fast) var(--ease-out);
+  flex: none;
+}
+.switch::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--label-2);
+  transition: transform var(--t-med) var(--ease-out);
+}
+.switch[aria-checked="true"] {
+  border-color: transparent;
+  background: var(--accent-fill);
+}
+.switch[aria-checked="true"]::after {
+  transform: translateX(12px);
+  background: var(--label-on-accent);
+}
+.switch[disabled] {
+  opacity: 0.45;
+}
+
+/* ================= Checkbox ================= */
+.check {
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--separator-strong);
+  border-radius: var(--r-xs);
+  background: var(--composer);
+  color: transparent;
+  flex: none;
+  transition: background var(--t-fast) var(--ease-out);
+}
+.check svg {
+  width: 11px;
+  height: 11px;
+  stroke-width: 3.2;
+}
+.check[aria-checked="true"],
+.check[aria-checked="mixed"] {
+  border-color: transparent;
+  background: var(--accent-fill);
+  color: var(--label-on-accent);
+}
+
+/* ================= Badges, dots, tags ================= */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 5px;
+  font-size: var(--text-caption);
+  font-weight: 700;
+  white-space: nowrap;
+  background: var(--gray-wash);
+  color: var(--gray-text);
+  flex: none;
+}
+.badge svg {
+  width: 12px;
+  height: 12px;
+  stroke-width: 2.4;
+}
+.badge--plain {
+  padding: 0 7px;
+}
+.badge--green {
+  background: var(--green-wash);
+  color: var(--green-text);
+}
+.badge--orange {
+  background: var(--orange-wash);
+  color: var(--orange-text);
+}
+.badge--red {
+  background: var(--red-wash);
+  color: var(--red-text);
+}
+.badge--yellow {
+  background: var(--yellow-wash);
+  color: var(--yellow-text);
+}
+.badge--blue {
+  background: var(--accent-wash);
+  color: var(--info);
+}
+.badge--purple {
+  background: var(--purple-wash);
+  color: var(--purple-text);
+}
+
+.dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--gray-fill);
+  flex: none;
+}
+.dot--green {
+  background: var(--green-fill);
+}
+.dot--orange {
+  background: var(--orange-fill);
+}
+.dot--red {
+  background: var(--red-fill);
+}
+.dot--yellow {
+  background: var(--yellow-fill);
+}
+.dot--blue {
+  background: var(--info);
+}
+.dot--hollow {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--gray-fill);
+}
+.dot--pulse {
+  animation: pulse 1.4s var(--ease-in-out) infinite;
+}
+/* `src/ui/diagram.tsx` (L2-M3-W07 D21, D32): a running node pulses (reduced motion is handled in
+   base.css) and keeps its word and dashed outline; a focused node shows the focus ring. */
+.diagram__node--running > rect {
+  animation: pulse 1.4s var(--ease-in-out) infinite;
+}
+.diagram__node:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+/* Host status shapes (`L1_DESIGN.md` §6.8): `degraded` is an orange ring, `offline` an × glyph. */
+.dot--hollow.dot--orange {
+  box-shadow: inset 0 0 0 1.5px var(--orange-fill);
+}
+.dot--glyph {
+  position: relative;
+  background: transparent;
+  border-radius: 0;
+}
+.dot--glyph::before,
+.dot--glyph::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 10px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--gray-fill);
+  transform: translate(-50%, -50%) rotate(45deg);
+}
+.dot--glyph::after {
+  transform: translate(-50%, -50%) rotate(-45deg);
+}
+.dot--glyph.dot--red::before,
+.dot--glyph.dot--red::after {
+  background: var(--red-fill);
+}
+
+
+/* Roadmap marker the prototype panel can switch on. Not part of the product UI. */
+.scope-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 16px;
+  padding: 0 6px;
+  border-radius: var(--r-xs);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  background: var(--purple-wash);
+  color: var(--purple-text);
+  flex: none;
+}
+.scope-tag--mvp {
+  background: var(--green-wash);
+  color: var(--green-text);
+}
+
+kbd,
+.kbd {
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border: 1px solid var(--separator-strong);
+  border-radius: var(--r-xs);
+  background: var(--canvas);
+  color: var(--label-2);
+  font-family: var(--font-ui);
+  font-size: var(--text-caption);
+  font-weight: 500;
+}
+
+/* The default plate; the roadmap admin pages still pass `avatarStyle()`'s gradient inline (D16). */
+.avatar {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  color: var(--label-on-accent);
+  font-size: var(--text-caption);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  background: var(--gray-fill);
+  flex: none;
+}
+.avatar--lg {
+  width: 56px;
+  height: 56px;
+  font-size: var(--text-title3);
+}
+.avatar--sm {
+  width: 22px;
+  height: 22px;
+  font-size: 9px;
+}
+
+/* ================= Cards & inset groups ================= */
+.card {
+  background: var(--bg-elevated);
+  border: 1px solid var(--separator-strong);
+  border-radius: var(--r-lg);
+}
+.card--pad {
+  padding: var(--s-4);
+}
+.card--hover {
+  transition:
+    box-shadow var(--t-med),
+    transform var(--t-med) var(--ease-out);
+}
+.card--hover:hover {
+  box-shadow: var(--shadow-raised);
+  transform: translateY(-1px);
+}
+
+/* A Settings-style group: rows share one rounded card, split by inset hairlines. */
+.group {
+  background: var(--bg-elevated);
+  border: 1px solid var(--separator-strong);
+  border-radius: var(--r-lg);
+  overflow: hidden;
+}
+.group__row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  min-height: 44px;
+  padding: 8px var(--s-4);
+}
+.group__row + .group__row::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: var(--s-4);
+  right: 0;
+  height: 1px;
+  background: var(--separator);
+}
+.group__row--button {
+  width: 100%;
+  text-align: left;
+  transition: background var(--t-fast) var(--ease-out);
+}
+.group__row--button:hover {
+  background: var(--panel);
+}
+.group__label {
+  flex: 1;
+  min-width: 0;
+}
+.group__label small {
+  display: block;
+  margin-top: 1px;
+  font-size: var(--text-footnote);
+  color: var(--label-2);
+}
+.group__value {
+  color: var(--label-2);
+  text-align: right;
+}
+.group-title {
+  margin: 0 0 var(--s-2) var(--s-4);
+}
+.group-note {
+  margin: var(--s-2) var(--s-4) 0;
+  font-size: var(--text-footnote);
+  color: var(--label-3);
+}
+
+/* Icon tile: the rounded coloured square that leads a Settings row. */
+.tile {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  color: var(--label-on-accent);
+  background: var(--gray-fill);
+  flex: none;
+}
+.tile svg {
+  width: 16px;
+  height: 16px;
+  stroke-width: 2.1;
+}
+.tile--blue {
+  background: var(--info);
+}
+.tile--green {
+  background: var(--green-fill);
+}
+.tile--orange {
+  background: var(--orange-fill);
+}
+.tile--red {
+  background: var(--red-fill);
+}
+.tile--purple {
+  background: var(--purple-fill);
+}
+.tile--ink {
+  background: var(--accent-fill);
+}
+.tile--lg {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+}
+.tile--lg svg {
+  width: 22px;
+  height: 22px;
+}
+
+/* ================= Tables ================= */
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-body);
+}
+.table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 0 var(--s-3);
+  height: 30px;
+  text-align: left;
+  font-size: var(--text-caption);
+  font-weight: 700;
+  color: var(--label-2);
+  background: var(--bg-elevated);
+  box-shadow: inset 0 -1px 0 var(--separator);
+  white-space: nowrap;
+}
+.table td {
+  padding: 0 var(--s-3);
+  height: 40px;
+  border-bottom: 1px solid var(--separator);
+  vertical-align: middle;
+}
+.table tr:last-child td {
+  border-bottom: 0;
+}
+.table th:first-child,
+.table td:first-child {
+  padding-left: var(--s-4);
+}
+.table th:last-child,
+.table td:last-child {
+  padding-right: var(--s-4);
+}
+.table tbody tr {
+  transition: background var(--t-fast) var(--ease-out);
+}
+.table--hover tbody tr:hover {
+  background: var(--panel);
+}
+.table tbody tr.is-selected {
+  background: var(--accent-wash);
+}
+.table .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ================= Menu / popover (v0 `.menu`) ================= */
+.popover {
+  position: fixed;
+  z-index: 60;
+  min-width: 200px;
+  padding: 4px;
+  border: 1px solid var(--separator-strong);
+  border-radius: var(--r-md);
+  background: var(--composer);
+  box-shadow: 0 8px 24px var(--shadow);
+  animation: pop-in var(--t-fast) var(--ease-out) both;
+  transform-origin: top left;
+}
+.popover--right {
+  transform-origin: top right;
+}
+.menu__item {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  width: 100%;
+  min-height: 28px;
+  padding: 4px 8px;
+  border-radius: 5px;
+  color: var(--label-1);
+  text-align: left;
+  white-space: nowrap;
+}
+.menu__item svg {
+  width: 14px;
+  height: 14px;
+  color: var(--label-2);
+  flex: none;
+}
+/* Hover is v0's soft wash. Keyboard focus is v0's ring, inset so it stays inside the popover's 4 px padding and
+   differs from hover (L2-M3-W16 D2, D6; F-2). */
+.menu__item:hover {
+  background: var(--accent-wash);
+}
+.menu__item:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+.menu__item[disabled] {
+  color: var(--label-2);
+  pointer-events: none;
+}
+.menu__item--danger {
+  color: var(--red-text);
+}
+.menu__item--danger svg {
+  color: var(--red-text);
+}
+/* The danger item keeps its wash for hover only; focus is the ring above (L2-M3-W16 D4). */
+.menu__item--danger:hover {
+  background: var(--red-wash);
+}
+.menu__check {
+  width: 14px;
+  flex: none;
+  display: inline-grid;
+}
+.menu__check svg {
+  color: var(--accent-text);
+}
+.menu__hint {
+  margin-left: auto;
+  padding-left: var(--s-4);
+  color: var(--label-2);
+  font-size: var(--text-caption);
+}
+.menu__sep {
+  height: 1px;
+  margin: 4px;
+  background: var(--separator);
+}
+.menu__title {
+  padding: 6px 8px 2px;
+  font-size: var(--text-caption);
+  font-weight: 700;
+  color: var(--label-2);
+}
+
+/* ================= Sheet (modal) ================= */
+.scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: grid;
+  place-items: center;
+  padding: var(--s-6);
+  background: var(--bg-scrim);
+  animation: fade-in var(--t-med) var(--ease-out) both;
+}
+.sheet {
+  width: min(520px, 100%);
+  max-height: min(720px, 100%);
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--separator-strong);
+  border-radius: var(--r-xl);
+  background: var(--bg-elevated);
+  box-shadow: 0 16px 48px var(--shadow);
+  animation: sheet-in var(--t-slow) var(--ease-out) both;
+  overflow: hidden;
+}
+.sheet--wide {
+  width: min(680px, 100%);
+}
+.sheet--alert {
+  width: min(320px, 100%);
+  text-align: center;
+}
+.sheet__header {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  padding: var(--s-4) var(--s-5) 0;
+}
+.sheet__body {
+  padding: var(--s-4) var(--s-5);
+  overflow: auto;
+}
+.sheet__footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--s-2);
+  padding: var(--s-3) var(--s-5) var(--s-4);
+  border-top: 1px solid var(--separator);
+}
+.sheet--alert .sheet__body {
+  padding: var(--s-6) var(--s-5) var(--s-3);
+}
+.sheet--alert .sheet__footer {
+  flex-direction: column-reverse;
+  padding: var(--s-2) var(--s-5) var(--s-5);
+  border-top: 0;
+}
+.sheet--alert .sheet__footer .btn {
+  width: 100%;
+  height: 32px;
+}
+
+/* ================= Side panel (L2-M3-W14, 🔶13; D11, D12) =================
+   Full height from the right over the dimmed page. 91 sits above the ≤ 860 px sidebar overlay (90)
+   and under Quick Open (100) and the toasts (120); an overlay opened from the panel follows it in
+   <body> and sits above it. */
+.scrim--side {
+  z-index: 91;
+  place-items: stretch end;
+  padding: 0;
+}
+.scrim--side ~ .scrim {
+  z-index: 92;
+}
+.side-panel {
+  width: clamp(640px, 72vw, 1040px);
+  max-width: 100%;
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  outline: none;
+  background: var(--bg-window);
+  border-left: 1px solid var(--separator-strong);
+  box-shadow: var(--shadow-sheet);
+  animation: side-in var(--t-slow) var(--ease-out) both;
+}
+/* Owner hotfix 2026-12-01: a closed panel slides back out while the scrim fades, as long as the
+   slide-in; SidePanel unmounts it when both finish. It is inert meanwhile, and presses go through. */
+.scrim--leaving {
+  pointer-events: none;
+  animation: fade-out var(--t-slow) var(--ease-in-out) both;
+}
+.side-panel--leaving {
+  animation: side-out var(--t-slow) var(--ease-in-out) both;
+}
+/* A panel sizes against the viewport, so this one query stays a window query. */
+@media (max-width: 767px) {
+  .side-panel {
+    width: 100%;
+    border-left: 0;
+  }
+}
+.side-panel__loading {
+  padding: var(--s-6);
+}
+
+/* ================= Banner (v0 `.callout`, as a strip) ================= */
+.banner {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-height: 32px;
+  padding: 5px var(--s-3) 5px var(--s-4);
+  font-size: var(--text-footnote);
+  color: var(--label-1);
+  background: var(--gray-wash);
+  animation: rise-in var(--t-med) var(--ease-out) both;
+}
+.banner > svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  color: var(--gray-text);
+}
+.banner--info {
+  background: var(--accent-wash);
+}
+.banner--info > svg {
+  color: var(--info);
+}
+.banner--warn {
+  background: var(--orange-wash);
+}
+.banner--warn > svg {
+  color: var(--orange-text);
+}
+.banner--error {
+  background: var(--red-wash);
+}
+.banner--error > svg {
+  color: var(--red-text);
+}
+.banner--ok {
+  background: var(--green-wash);
+}
+.banner--ok > svg {
+  color: var(--green-text);
+}
+.banner__action {
+  margin-left: auto;
+  color: var(--accent-text);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.banner__action:hover {
+  text-decoration: underline;
+}
+
+/* ================= Empty state ================= */
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s-2);
+  height: 100%;
+  min-height: 240px;
+  padding: var(--s-8);
+  text-align: center;
+  color: var(--label-2);
+  animation: fade-in var(--t-slow) both;
+}
+.empty > svg {
+  width: 40px;
+  height: 40px;
+  stroke-width: 1.4;
+  color: var(--label-4);
+  margin-bottom: var(--s-2);
+}
+.empty__title {
+  font-size: var(--text-headline);
+  font-weight: 700;
+  color: var(--label-1);
+}
+.empty__body {
+  max-width: 44ch;
+}
+.empty__actions {
+  display: flex;
+  gap: var(--s-2);
+  margin-top: var(--s-3);
+}
+
+/* ================= Skeleton ================= */
+.skeleton {
+  border-radius: var(--r-sm);
+  background: linear-gradient(90deg, var(--fill-3) 25%, var(--fill-4) 50%, var(--fill-3) 75%);
+  background-size: 200% 100%;
+  animation: shimmer 1.4s linear infinite;
+}
+
+/* ================= Meter ================= */
+.meter {
+  position: relative;
+  height: 4px;
+  border-radius: var(--r-pill);
+  background: var(--accent-wash);
+  overflow: hidden;
+}
+.meter__fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: var(--r-pill);
+  background: var(--accent-fill);
+  transition: width var(--t-slow) var(--ease-out);
+}
+.meter--warn {
+  background: var(--orange-wash);
+}
+.meter--warn .meter__fill {
+  background: var(--orange-fill);
+}
+.meter--crit {
+  background: var(--red-wash);
+}
+.meter--crit .meter__fill {
+  background: var(--red-fill);
+}
+.meter--lg {
+  height: 6px;
+}
+
+/* ================= Copyable code ================= */
+.codeblock {
+  position: relative;
+  padding: var(--s-3) 44px var(--s-3) var(--s-3);
+  border: 1px solid var(--separator);
+  border-radius: var(--r-md);
+  background: var(--code);
+  font-family: var(--font-mono);
+  font-size: var(--text-footnote);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-all;
+  color: var(--label-1);
+}
+.codeblock .icon-btn {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+}
+.inline-id {
+  font-family: var(--font-mono);
+  font-size: var(--text-footnote);
+  color: var(--label-2);
+}
+
+/* ================= Toast ================= */
+.toasts {
+  position: fixed;
+  left: 50%;
+  bottom: var(--s-6);
+  z-index: 120;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+/* Ink plane with page-coloured text; the pair is in the contract (theme.test.ts P5). */
+.toast {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  height: 34px;
+  padding: 0 var(--s-4) 0 var(--s-3);
+  border-radius: var(--r-pill);
+  background: color-mix(in srgb, var(--label-1) 88%, transparent);
+  color: var(--bg-window);
+  -webkit-backdrop-filter: var(--blur);
+  backdrop-filter: var(--blur);
+  font-weight: 500;
+  box-shadow: var(--shadow-raised);
+  animation: rise-in var(--t-med) var(--ease-spring) both;
+}
+.toast svg {
+  width: 15px;
+  height: 15px;
+}
+
+/* ================= Charts ================= */
+.chart {
+  position: relative;
+  width: 100%;
+}
+.chart svg {
+  display: block;
+  width: 100%;
+  overflow: visible;
+}
+/* L2-M3-W11 D12: v0's opaque .chart-tooltip, so every text pair on it is a modelled surface pair. */
+.chart__tip {
+  position: absolute;
+  top: 0;
+  z-index: 5;
+  min-width: 120px;
+  padding: 6px 9px;
+  border: 1px solid var(--separator-strong);
+  border-radius: var(--r-sm);
+  background: var(--composer);
+  box-shadow: 0 4px 14px var(--shadow);
+  font-size: var(--text-footnote);
+  pointer-events: none;
+  white-space: nowrap;
+}
+/* The strip's static tip (L1-M5-W12 D6): below its chart, right edges aligned, so it stays
+   inside its own ≥ 220 px tile at the strip's left and right edges. */
+.chart__tip--below {
+  top: calc(100% + var(--s-1));
+  right: 0;
+}
+.chart__tip-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--body-ink);
+}
+.chart__tip-row b {
+  margin-left: auto;
+  padding-left: var(--s-3);
+  font-family: var(--font-mono);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--label-1);
+}
+.chart__key {
+  display: inline-block;
+  width: 10px;
+  height: 3px;
+  border-radius: 2px;
+  flex: none;
+}
+/* L2-M3-W11 D12: v0's chart legend, 11 px and wrapping. */
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-3);
+  font-size: var(--text-caption);
+  color: var(--label-2);
+}
+.legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}

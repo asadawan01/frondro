@@ -1,0 +1,14 @@
+# yaml-language-server: $schema=../../schemas/hypothesis.schema.json
+# A failure mode (spec L2-M3-S06 §6.2; provisional, D29): the same image, a new configuration.
+apiVersion: sre.investigator/v1
+kind: Hypothesis
+metadata:
+  name: config-change
+  title: "A configuration change on the same image"
+applies_to: [crash-restart, error-burst, cpu-spike, memory-spike]
+predicts: [lifecycle.started, logs.new_template]
+tests:
+  - {use: lifecycle.same_image, cost: 1}
+weights: {strong: 2.0, moderate: 1.0, weak: 0.4}
+strengths: {lifecycle.same_image: strong}
+blind_spots: [deploy.config_history]

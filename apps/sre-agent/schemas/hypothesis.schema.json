@@ -1,0 +1,182 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "DiagnosticTest": {
+      "additionalProperties": false,
+      "properties": {
+        "use": {
+          "description": "A registered diagnostic test.",
+          "maxLength": 127,
+          "pattern": "^[a-z][a-z0-9_]*(\\.[a-z0-9_]+)*$",
+          "title": "Use",
+          "type": "string"
+        },
+        "cost": {
+          "maximum": 100,
+          "minimum": 1,
+          "title": "Cost",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "use",
+        "cost"
+      ],
+      "title": "DiagnosticTest",
+      "type": "object"
+    },
+    "Metadata": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "description": "The document's name, a lower-case slug.",
+          "maxLength": 63,
+          "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+          "title": "Name",
+          "type": "string"
+        },
+        "title": {
+          "anyOf": [
+            {
+              "maxLength": 120,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Title"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "Metadata",
+      "type": "object"
+    },
+    "Weights": {
+      "additionalProperties": false,
+      "properties": {
+        "strong": {
+          "exclusiveMinimum": 0,
+          "title": "Strong",
+          "type": "number"
+        },
+        "moderate": {
+          "exclusiveMinimum": 0,
+          "title": "Moderate",
+          "type": "number"
+        },
+        "weak": {
+          "exclusiveMinimum": 0,
+          "title": "Weak",
+          "type": "number"
+        }
+      },
+      "required": [
+        "strong",
+        "moderate",
+        "weak"
+      ],
+      "title": "Weights",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "apiVersion": {
+      "const": "sre.investigator/v1",
+      "title": "Apiversion",
+      "type": "string"
+    },
+    "metadata": {
+      "$ref": "#/$defs/Metadata"
+    },
+    "kind": {
+      "const": "Hypothesis",
+      "title": "Kind",
+      "type": "string"
+    },
+    "applies_to": {
+      "items": {
+        "maxLength": 63,
+        "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+        "type": "string"
+      },
+      "minItems": 1,
+      "title": "Applies To",
+      "type": "array"
+    },
+    "predicts": {
+      "description": "Registered signals.",
+      "items": {
+        "maxLength": 127,
+        "pattern": "^[a-z][a-z0-9_]*(\\.[a-z0-9_]+)*$",
+        "type": "string"
+      },
+      "minItems": 1,
+      "title": "Predicts",
+      "type": "array"
+    },
+    "refuted_by": {
+      "description": "Registered signals.",
+      "items": {
+        "maxLength": 127,
+        "pattern": "^[a-z][a-z0-9_]*(\\.[a-z0-9_]+)*$",
+        "type": "string"
+      },
+      "title": "Refuted By",
+      "type": "array"
+    },
+    "tests": {
+      "items": {
+        "$ref": "#/$defs/DiagnosticTest"
+      },
+      "title": "Tests",
+      "type": "array"
+    },
+    "weights": {
+      "$ref": "#/$defs/Weights"
+    },
+    "blind_spots": {
+      "description": "Evidence the agent cannot collect; named, never resolved.",
+      "items": {
+        "maxLength": 127,
+        "pattern": "^[a-z][a-z0-9_]*(\\.[a-z0-9_]+)*$",
+        "type": "string"
+      },
+      "title": "Blind Spots",
+      "type": "array"
+    },
+    "strengths": {
+      "description": "How much a line weighs when found: a predicted or refuting signal, or a test; unlisted lines are moderate.",
+      "patternProperties": {
+        "^[a-z][a-z0-9_]*(\\.[a-z0-9_]+)*$": {
+          "enum": [
+            "strong",
+            "moderate",
+            "weak"
+          ],
+          "type": "string"
+        }
+      },
+      "propertyNames": {
+        "maxLength": 127
+      },
+      "title": "Strengths",
+      "type": "object"
+    }
+  },
+  "required": [
+    "apiVersion",
+    "metadata",
+    "kind",
+    "applies_to",
+    "predicts",
+    "weights"
+  ],
+  "title": "Hypothesis",
+  "type": "object"
+}

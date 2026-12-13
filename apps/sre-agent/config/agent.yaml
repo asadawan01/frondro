@@ -1,0 +1,76 @@
+# yaml-language-server: $schema=../schemas/agent-config.schema.json
+# The SRE agent's providers (spec L2-M3-S01 D8, D15; L2-M3-S03 D4). Model ids are provisional (OpenAI's models page,
+# 2026-11-26); the agent checks each role's id against GET /v1/models at start (L2-M3-S03 D7). Later cards add keys here.
+# llm: the LLM client's call timeout, retries, output bound and answer streaming (L2-M3-S03 D21); provisional.
+# mcp and budgets: the MCP tool gateway's endpoint, classes, backoff, cache, evidence and redaction, and the turn and
+# conversation budgets (spec L2-M3-S02 D5, D11, D13, D22). The numbers are provisional and tunable here.
+# conversation: the conversation layer's history and evidence bounds and the lookup loop (spec L2-M3-S09 D6, D8);
+# provisional, in characters.
+# server: the gRPC server's turn cap, scopes held, subscriber buffer, message bound, list paging and retention (spec
+# L2-M3-S08 D14); provisional.
+apiVersion: sre.investigator/v1
+kind: AgentConfig
+metadata:
+  name: sre-agent
+providers:
+  openai_api_key:
+    flags: [streaming, function_calling, strict_functions]
+    models: {reasoner: gpt-6.2-astra, critic: gpt-6.2-astra, writer: gpt-6.2-sol, analyst: gpt-6.2-sol}
+  chatgpt_plan:
+    flags: [streaming, function_calling]
+    models: {reasoner: gpt-6.2-astra, critic: gpt-6.2-astra, writer: gpt-6.2-sol, analyst: gpt-6.2-sol}
+llm:
+  call_timeout_ms: 180000
+  models_check_retry_ms: 60000
+  max_output_chars: 60000
+  retry: {max_attempts: 3, initial_interval_ms: 1000, max_interval_ms: 8000}
+  answer_deltas: {min_chars: 32, max_interval_ms: 200}
+mcp:
+  endpoint: http://backend:8080/mcp
+  call_timeout_ms: 30000
+  readiness_retry_ms: 15000
+  busy: {max_retries: 3, base_delay_ms: 500, max_delay_ms: 4000}
+  # store: at most 2 overall (the archive's and each metric tier's per-caller share); agent: at most 2 per host.
+  classes:
+    store: {limit: 2, per_host: false}
+    agent: {limit: 2, per_host: true}
+  tools:
+    list_hosts: {classes: [agent]}
+    get_host: {classes: [agent]}
+    list_containers: {classes: [agent]}
+    get_container: {classes: [agent]}
+    get_container_logs: {classes: [agent], when_any: {arguments: [before, after, since], classes: [store]}}
+    search_container_logs: {classes: [store, agent], when_any: {arguments: [before, since], classes: [store]}}
+    get_container_stats: {classes: [agent]}
+    get_container_stats_history: {classes: [store]}
+    get_log_context: {classes: [store]}
+    get_log_histogram: {classes: [store]}
+    search_logs: {classes: [store]}
+  cache: {max_entries: 256, max_bytes: 8388608, live_ttl_ms: 300000}
+  evidence: {excerpt_max_chars: 4000}
+  # Applied once, inside the gateway, before anything is cached, recorded, returned or emitted.
+  redaction:
+    enabled: true
+    patterns:
+      - {name: bearer, regex: '(?i)\b(bearer)\s+[A-Za-z0-9._~+/=-]{8,}', replacement: '\1 [redacted]'}
+      - {name: mcp_token, regex: 'obs_mcp_[A-Za-z0-9_-]{43}', replacement: '[redacted]'}
+      - {name: jwt, regex: '\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*', replacement: '[redacted]'}
+      - {name: cookie, regex: '(?i)\b((?:set-)?cookie)\s*[:=]\s*[^\r\n]+', replacement: '\1: [redacted]'}
+      - name: password
+        regex: '(?i)\b(password|passwd|pwd|secret|api_?key|access_?token|auth_?token)\s*([=:])\s*("[^"]*"|''[^'']*''|[^\s"''&,;]+)'
+        replacement: '\1\2[redacted]'
+      - {name: url_query, regex: '(?i)\b(https?://[^\s?#"''<>]+)\?[^\s#"''<>]+', replacement: '\1?[redacted]'}
+budgets:
+  turn: {tool_calls: 40, model_calls: 20, tokens: 200000, wall_time_ms: 300000}
+  conversation: {tool_calls: 400, model_calls: 200, tokens: 2000000, wall_time_ms: 3600000}
+conversation:
+  history: {turns: 6, turn_chars: 4000, summary_chars: 4000}
+  evidence: {items: 24, item_chars: 800}
+  lookup: {max_steps: 5, max_calls_per_step: 4}
+server:
+  max_running_turns: 4
+  scopes_held: 16
+  subscriber_buffer: 1024
+  message_chars: 4000
+  list: {default_page: 50, max_page: 200}
+  retention: {max_age: 30d, max_conversations: 500}

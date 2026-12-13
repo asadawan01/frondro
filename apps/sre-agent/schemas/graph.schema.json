@@ -1,0 +1,407 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "Body": {
+      "additionalProperties": false,
+      "description": "A graph body: the root (conversation) graph or a subgraph (D2).",
+      "properties": {
+        "state": {
+          "description": "A registered state model.",
+          "maxLength": 127,
+          "pattern": "^[a-z][a-z0-9_]*(\\.[a-z0-9_]+)*$",
+          "title": "State",
+          "type": "string"
+        },
+        "entry": {
+          "maxLength": 63,
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "title": "Entry",
+          "type": "string"
+        },
+        "nodes": {
+          "items": {
+            "$ref": "#/$defs/Node"
+          },
+          "minItems": 1,
+          "title": "Nodes",
+          "type": "array"
+        },
+        "edges": {
+          "description": "Paths of node ids; consecutive pairs are plain edges; END only last.",
+          "items": {
+            "items": {
+              "maxLength": 63,
+              "pattern": "^([a-z][a-z0-9_]*|END)$",
+              "type": "string"
+            },
+            "minItems": 2,
+            "type": "array"
+          },
+          "title": "Edges",
+          "type": "array"
+        },
+        "routes": {
+          "description": "Keyed by the node the route leaves.",
+          "patternProperties": {
+            "^[a-z][a-z0-9_]*$": {
+              "$ref": "#/$defs/Route"
+            }
+          },
+          "propertyNames": {
+            "maxLength": 63
+          },
+          "title": "Routes",
+          "type": "object"
+        }
+      },
+      "required": [
+        "state",
+        "entry",
+        "nodes"
+      ],
+      "title": "Body",
+      "type": "object"
+    },
+    "Metadata": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "description": "The document's name, a lower-case slug.",
+          "maxLength": 63,
+          "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+          "title": "Name",
+          "type": "string"
+        },
+        "title": {
+          "anyOf": [
+            {
+              "maxLength": 120,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Title"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "Metadata",
+      "type": "object"
+    },
+    "Node": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "maxLength": 63,
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "title": "Id",
+          "type": "string"
+        },
+        "uses": {
+          "anyOf": [
+            {
+              "maxLength": 127,
+              "pattern": "^[a-z][a-z0-9_]*(\\.[a-z0-9_]+)*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A registered node function.",
+          "title": "Uses"
+        },
+        "graph": {
+          "anyOf": [
+            {
+              "maxLength": 63,
+              "pattern": "^[a-z][a-z0-9_]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A key of the document's subgraphs.",
+          "title": "Graph"
+        },
+        "send": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SendSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "model": {
+          "anyOf": [
+            {
+              "maxLength": 63,
+              "pattern": "^[a-z][a-z0-9_]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A model role of agent.yaml; uses-nodes only.",
+          "title": "Model"
+        },
+        "prompt": {
+          "anyOf": [
+            {
+              "maxLength": 80,
+              "pattern": "^[a-z0-9][a-z0-9_-]*\\.j2$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A file in prompts/; requires model.",
+          "title": "Prompt"
+        },
+        "ui": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Ui"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "title": "Node",
+      "type": "object"
+    },
+    "Route": {
+      "additionalProperties": false,
+      "properties": {
+        "router": {
+          "description": "A registered router function.",
+          "maxLength": 127,
+          "pattern": "^[a-z][a-z0-9_]*(\\.[a-z0-9_]+)*$",
+          "title": "Router",
+          "type": "string"
+        },
+        "outcomes": {
+          "description": "Each outcome the router returns, and the node (or END) it leads to.",
+          "minProperties": 1,
+          "patternProperties": {
+            "^[a-z][a-z0-9_]*$": {
+              "maxLength": 63,
+              "pattern": "^([a-z][a-z0-9_]*|END)$",
+              "type": "string"
+            }
+          },
+          "propertyNames": {
+            "maxLength": 63
+          },
+          "title": "Outcomes",
+          "type": "object"
+        },
+        "max_loops": {
+          "anyOf": [
+            {
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The most times the looping outcomes are taken in one run of the body (D17).",
+          "title": "Max Loops"
+        },
+        "on_max_loops": {
+          "anyOf": [
+            {
+              "maxLength": 63,
+              "pattern": "^[a-z][a-z0-9_]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The outcome taken once max_loops is spent.",
+          "title": "On Max Loops"
+        }
+      },
+      "required": [
+        "router",
+        "outcomes"
+      ],
+      "title": "Route",
+      "type": "object"
+    },
+    "SendSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "over": {
+          "description": "A list field of the body's state model; one task per item.",
+          "maxLength": 63,
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "title": "Over",
+          "type": "string"
+        },
+        "to": {
+          "description": "A node id in the same body (D13).",
+          "maxLength": 63,
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "title": "To",
+          "type": "string"
+        }
+      },
+      "required": [
+        "over",
+        "to"
+      ],
+      "title": "SendSpec",
+      "type": "object"
+    },
+    "Ui": {
+      "additionalProperties": false,
+      "description": "Hints for the graph view (D1, D11); never the wire's run-time GraphNode.lane.",
+      "properties": {
+        "label": {
+          "anyOf": [
+            {
+              "maxLength": 60,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Label"
+        },
+        "column": {
+          "anyOf": [
+            {
+              "maxLength": 63,
+              "pattern": "^[a-z][a-z0-9_]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Column"
+        }
+      },
+      "title": "Ui",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "apiVersion": {
+      "const": "sre.investigator/v1",
+      "title": "Apiversion",
+      "type": "string"
+    },
+    "metadata": {
+      "$ref": "#/$defs/Metadata"
+    },
+    "state": {
+      "description": "A registered state model.",
+      "maxLength": 127,
+      "pattern": "^[a-z][a-z0-9_]*(\\.[a-z0-9_]+)*$",
+      "title": "State",
+      "type": "string"
+    },
+    "entry": {
+      "maxLength": 63,
+      "pattern": "^[a-z][a-z0-9_]*$",
+      "title": "Entry",
+      "type": "string"
+    },
+    "nodes": {
+      "items": {
+        "$ref": "#/$defs/Node"
+      },
+      "minItems": 1,
+      "title": "Nodes",
+      "type": "array"
+    },
+    "edges": {
+      "description": "Paths of node ids; consecutive pairs are plain edges; END only last.",
+      "items": {
+        "items": {
+          "maxLength": 63,
+          "pattern": "^([a-z][a-z0-9_]*|END)$",
+          "type": "string"
+        },
+        "minItems": 2,
+        "type": "array"
+      },
+      "title": "Edges",
+      "type": "array"
+    },
+    "routes": {
+      "description": "Keyed by the node the route leaves.",
+      "patternProperties": {
+        "^[a-z][a-z0-9_]*$": {
+          "$ref": "#/$defs/Route"
+        }
+      },
+      "propertyNames": {
+        "maxLength": 63
+      },
+      "title": "Routes",
+      "type": "object"
+    },
+    "kind": {
+      "const": "Graph",
+      "title": "Kind",
+      "type": "string"
+    },
+    "subgraphs": {
+      "description": "Named bodies a graph node runs.",
+      "patternProperties": {
+        "^[a-z][a-z0-9_]*$": {
+          "$ref": "#/$defs/Body"
+        }
+      },
+      "propertyNames": {
+        "maxLength": 63
+      },
+      "title": "Subgraphs",
+      "type": "object"
+    }
+  },
+  "required": [
+    "apiVersion",
+    "metadata",
+    "state",
+    "entry",
+    "nodes",
+    "kind"
+  ],
+  "title": "Graph",
+  "type": "object"
+}

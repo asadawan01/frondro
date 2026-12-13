@@ -1,0 +1,78 @@
+{
+  "source": "listContainersOut, hostContainers (tools.go:64-78; containers/models.go:18-25; archive.go:81-88); docs/mcp.md:291",
+  "result": {
+    "hosts": [
+      {
+        "hostId": "host_01",
+        "name": "central",
+        "description": "the central host",
+        "status": "online",
+        "reasons": [],
+        "lastSeenAt": "2026-11-26T10:00:00.000Z",
+        "agentId": "agent-01",
+        "agentVersion": "1.4.0",
+        "clockOffsetMs": 3,
+        "containers": [
+          {
+            "containerId": "14c2529eb4498c5d1ffd6915d05bf58a91bdda796af59f41d480d11c099d0479",
+            "name": "api",
+            "image": "api:1.2",
+            "state": "running",
+            "status": "Up 2 hours",
+            "createdAt": "2026-11-26T08:00:00.000000000Z"
+          },
+          {
+            "containerId": "87eba76e7f3164534045ba922e7770fb58bbd14ad732bbf5ba6f11cc56989e6e",
+            "name": "worker",
+            "image": "worker:1.2",
+            "state": "running",
+            "status": "Up 2 hours",
+            "createdAt": "2026-11-26T08:00:00.000000000Z"
+          }
+        ],
+        "removed": [
+          {
+            "containerId": "d399067903e5fe9b002728c17a49bb31c57d01405748ecbbd4b7d3564f6e3d8c",
+            "name": "api",
+            "image": "api:1.1",
+            "composeProject": "shop",
+            "composeService": "api",
+            "firstArchivedAt": "2026-11-20T08:00:00.000000000Z",
+            "lastArchivedAt": "2026-11-25T23:00:00.000000000Z",
+            "removedAt": "2026-11-26T07:59:00.000000000Z"
+          }
+        ],
+        "removedOmitted": 2
+      },
+      {
+        "hostId": "host_02",
+        "name": "edge",
+        "description": "the edge host",
+        "status": "offline",
+        "reasons": [
+          "heartbeat_missed"
+        ],
+        "lastSeenAt": "2026-11-26T10:00:00.000Z",
+        "agentId": "agent-01",
+        "agentVersion": "1.4.0",
+        "clockOffsetMs": 3,
+        "containers": null,
+        "error": "host_unavailable"
+      },
+      {
+        "hostId": "host_03",
+        "name": "lab",
+        "description": "the lab host",
+        "status": "online",
+        "reasons": [],
+        "lastSeenAt": "2026-11-26T10:00:00.000Z",
+        "agentId": "agent-01",
+        "agentVersion": "1.4.0",
+        "clockOffsetMs": 3,
+        "containers": [],
+        "removed": [],
+        "archiveError": "archive_unavailable"
+      }
+    ]
+  }
+}

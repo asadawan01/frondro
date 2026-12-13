@@ -1,0 +1,42 @@
+# The test fixture (spec L2-M3-S01 §10): a conversation root and an investigation subgraph over stub names.
+apiVersion: sre.investigator/v1
+kind: Graph
+metadata:
+  name: fixture
+state: stub.conversation
+entry: route
+nodes:
+  - {id: route, uses: stub.choose}
+  - {id: answer, uses: stub.noop, model: writer}
+  - {id: lookup, uses: stub.noop}
+  - {id: investigate, graph: investigation}
+  - {id: check, uses: stub.noop}
+edges:
+  - [answer, check]
+  - [lookup, check]
+  - [investigate, check, END]
+routes:
+  route:
+    router: stub.turn
+    outcomes: {answer: answer, lookup: lookup, investigate: investigate}
+subgraphs:
+  investigation:
+    state: stub.investigation
+    entry: frame
+    nodes:
+      - {id: frame, uses: stub.record, ui: {column: frame}}
+      - {id: gather, uses: stub.record, send: {over: items, to: fetch}}
+      - {id: fetch, uses: stub.record}
+      - {id: think, uses: stub.think, model: reasoner, prompt: differential.j2}
+      - {id: verify, uses: stub.record}
+      - {id: report, uses: stub.record}
+    edges:
+      - [frame, gather]
+      - [fetch, think, verify]
+      - [report, END]
+    routes:
+      verify:
+        router: stub.after_verify
+        outcomes: {done: report, again: think, give_up: report}
+        max_loops: 2
+        on_max_loops: give_up

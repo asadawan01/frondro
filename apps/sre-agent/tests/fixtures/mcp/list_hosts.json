@@ -1,0 +1,31 @@
+{
+  "source": "listHostsOut, hostView (apps/backend/internal/mcp/tools.go:41-61; centrifugo/envelope.go:179-186); docs/mcp.md:289",
+  "result": {
+    "hosts": [
+      {
+        "hostId": "host_01",
+        "name": "central",
+        "description": "the central host",
+        "status": "online",
+        "reasons": [],
+        "lastSeenAt": "2026-11-26T10:00:00.000Z",
+        "agentId": "agent-01",
+        "agentVersion": "1.4.0",
+        "clockOffsetMs": 3
+      },
+      {
+        "hostId": "host_02",
+        "name": "edge",
+        "description": "the edge host",
+        "status": "offline",
+        "reasons": [
+          "heartbeat_missed"
+        ],
+        "lastSeenAt": "2026-11-26T10:00:00.000Z",
+        "agentId": "agent-01",
+        "agentVersion": "1.4.0",
+        "clockOffsetMs": 3
+      }
+    ]
+  }
+}

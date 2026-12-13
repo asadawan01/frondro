@@ -1,0 +1,62 @@
+# yaml-language-server: $schema=../schemas/graph.schema.json
+# The conversation graph (L2 🔶10) and its investigation subgraph (L2 🔶9): structure only (spec L2-M3-S01).
+# Every uses/router/state name resolves through sre_agent.registry. The root's brief node and the route, answer and
+# lookup roles and prompts: spec L2-M3-S09 D3, D17.
+apiVersion: sre.investigator/v1
+kind: Graph
+metadata:
+  name: conversation
+  title: A conversation turn
+state: conversation.v1
+entry: route
+nodes:
+  - {id: route,        uses: turn.choose_route, model: analyst, prompt: route.j2,  ui: {column: route,  label: Choose a route}}
+  - {id: answer,       uses: turn.answer,       model: writer,  prompt: answer.j2, ui: {column: reply,  label: Answer from the thread}}
+  - {id: lookup,       uses: turn.lookup,       model: analyst, prompt: lookup.j2, ui: {column: reply,  label: Look it up}}
+  - {id: investigate,  graph: investigation,                                       ui: {column: reply,  label: Investigate}}
+  - {id: brief,        uses: turn.brief,                                           ui: {column: reply,  label: Brief the case file}}
+  - {id: check_answer, uses: claims.verify,                                        ui: {column: verify, label: Verify the answer}}
+edges:
+  - [answer, check_answer]
+  - [lookup, check_answer]
+  - [investigate, brief, check_answer, END]
+routes:
+  route:
+    router: route.turn
+    outcomes: {answer: answer, lookup: lookup, investigate: investigate}
+subgraphs:
+  investigation:
+    state: investigation.v1
+    entry: frame
+    nodes:
+      - {id: frame,        uses: intake.frame,                          ui: {column: frame,    label: Frame the question}}
+      - {id: gather,       uses: recon.evidence_pack,
+         send: {over: recon_plan, to: fetch},                           ui: {column: gather,   label: Plan the evidence}}
+      - {id: fetch,        uses: recon.fetch,                           ui: {column: gather,   label: Fetch evidence}}
+      - {id: signals,      uses: signals.detect,                        ui: {column: gather,   label: Detect signals}}
+      - {id: differential, uses: llm.hypothesize,  model: reasoner, prompt: differential.j2,
+                                                                        ui: {column: think,    label: Rank hypotheses}}
+      - {id: plan_tests,   uses: tests.rank_by_split,                   ui: {column: think,    label: Plan tests}}
+      - {id: analysts,     uses: analysts.dispatch,
+         send: {over: planned_tests, to: analyst},                      ui: {column: test,     label: Dispatch analysts}}
+      - {id: analyst,      uses: analysts.run,                          ui: {column: test,     label: Run a test}}
+      - {id: beliefs,      uses: beliefs.update,                        ui: {column: think,    label: Update beliefs}}
+      - {id: skeptic,      uses: llm.challenge,    model: critic, prompt: skeptic.j2,
+                                                                        ui: {column: check,    label: Challenge the leader}}
+      - {id: verify,       uses: claims.standing,                       ui: {column: check,    label: Check the standing}}
+      - {id: case_file,    uses: llm.case_file,    model: writer, prompt: case_file.j2,
+                                                                        ui: {column: conclude, label: Write the case file}}
+    edges:
+      - [frame, gather]
+      - [fetch, signals, differential, plan_tests]
+      - [analyst, beliefs, skeptic, verify]
+      - [case_file, END]
+    routes:
+      plan_tests:
+        router: tests.after_plan
+        outcomes: {run: analysts, skip: beliefs}
+      verify:
+        router: route.after_verify
+        outcomes: {conclude: case_file, test_more: plan_tests, inconclusive: case_file}
+        max_loops: 4
+        on_max_loops: inconclusive

@@ -1,0 +1,47 @@
+# The test fixture (spec L2-M3-S01 §10): a small valid configuration over stub names. Defect rows mutate a copy.
+apiVersion: sre.investigator/v1
+kind: AgentConfig
+metadata:
+  name: fixture
+providers:
+  openai_api_key:
+    flags: [streaming, function_calling]
+    models: {reasoner: m-1, writer: m-2}
+  chatgpt_plan:
+    flags: [function_calling, streaming]
+    models: {reasoner: m-1, writer: m-2}
+llm:
+  call_timeout_ms: 180000
+  models_check_retry_ms: 60000
+  max_output_chars: 60000
+  retry: {max_attempts: 3, initial_interval_ms: 1000, max_interval_ms: 8000}
+  answer_deltas: {min_chars: 32, max_interval_ms: 200}
+mcp:
+  endpoint: http://backend:8080/mcp
+  call_timeout_ms: 30000
+  readiness_retry_ms: 15000
+  busy: {max_retries: 3, base_delay_ms: 500, max_delay_ms: 4000}
+  classes:
+    store: {limit: 2, per_host: false}
+    agent: {limit: 2, per_host: true}
+  tools:
+    list_hosts: {classes: [agent]}
+    get_container_logs: {classes: [agent], when_any: {arguments: [before, after, since], classes: [store]}}
+    get_container_stats_history: {classes: [store]}
+  cache: {max_entries: 256, max_bytes: 8388608, live_ttl_ms: 300000}
+  evidence: {excerpt_max_chars: 4000}
+  redaction: {enabled: true, patterns: []}
+budgets:
+  turn: {tool_calls: 40, model_calls: 20, tokens: 200000, wall_time_ms: 300000}
+  conversation: {tool_calls: 400, model_calls: 200, tokens: 2000000, wall_time_ms: 3600000}
+conversation:
+  history: {turns: 6, turn_chars: 4000, summary_chars: 4000}
+  evidence: {items: 24, item_chars: 800}
+  lookup: {max_steps: 5, max_calls_per_step: 4}
+server:
+  max_running_turns: 4
+  scopes_held: 16
+  subscriber_buffer: 1024
+  message_chars: 4000
+  list: {default_page: 50, max_page: 200}
+  retention: {max_age: 30d, max_conversations: 500}

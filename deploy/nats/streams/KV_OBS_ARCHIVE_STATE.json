@@ -1,0 +1,16 @@
+{
+  "_comment": "L1-M8-I11 (L1 🔶22 1a). KV bucket OBS_ARCHIVE_STATE in nats.go's bucket shape, provisioned like every stream, never by CreateKeyValue (spec D6). One document per host, key = host_id, history 1. Written only by the archiver. discard new: a full bucket refuses a write rather than evict another host's document. max_age ~100 y; max_bytes and max_payload bind (spec D7). Override with KV_OBS_ARCHIVE_STATE_MAX_AGE / _MAX_BYTES / _MAX_MSGS_PER_SUBJECT. subjects must equal packages/subjects ArchiveStateAll.",
+  "name": "KV_OBS_ARCHIVE_STATE",
+  "subjects": ["$KV.OBS_ARCHIVE_STATE.>"],
+  "storage": "file",
+  "retention": "limits",
+  "discard": "new",
+  "allow_direct": true,
+  "allow_rollup_hdrs": true,
+  "deny_delete": true,
+  "max_age": "876000h",
+  "max_bytes": "16MB",
+  "max_msgs_per_subject": 1,
+  "duplicate_window": "2m",
+  "num_replicas": 1
+}

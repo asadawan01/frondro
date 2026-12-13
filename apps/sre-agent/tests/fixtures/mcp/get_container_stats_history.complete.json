@@ -1,0 +1,93 @@
+{
+  "source": "statsHistoryOut, historySegment, historyPoint (statshistory.go:36-75); docs/mcp.md:296, :355-382",
+  "result": {
+    "hostId": "host_01",
+    "containerId": "14c2529eb4498c5d1ffd6915d05bf58a91bdda796af59f41d480d11c099d0479",
+    "containerName": "api",
+    "from": "2026-11-19T10:00:00Z",
+    "to": "2026-11-26T10:00:00Z",
+    "stepSeconds": 151200,
+    "coverage": 1,
+    "segments": [
+      {
+        "from": "2026-11-19T10:00:00Z",
+        "to": "2026-11-25T10:00:00Z",
+        "stepSeconds": 60,
+        "tier": "rollup",
+        "status": "ok"
+      },
+      {
+        "from": "2026-11-25T10:00:00Z",
+        "to": "2026-11-26T10:00:00Z",
+        "stepSeconds": 10,
+        "tier": "raw",
+        "status": "ok"
+      }
+    ],
+    "cpuPercent": {
+      "latest": 9.5,
+      "min": 4.0,
+      "avg": 7.9,
+      "max": 61.0
+    },
+    "memoryBytes": {
+      "latest": 201326592,
+      "min": 150000000,
+      "avg": 180000000,
+      "max": 230000000
+    },
+    "networkRxBytesPerSecond": {
+      "latest": 1100.0,
+      "min": 300.0,
+      "avg": 900.0,
+      "max": 5100.0
+    },
+    "networkTxBytesPerSecond": {
+      "latest": 700.0,
+      "min": 200.0,
+      "avg": 600.0,
+      "max": 3900.0
+    },
+    "memoryLimitBytes": 536870912,
+    "onlineCpus": 2,
+    "points": [
+      {
+        "time": "2026-11-21T04:00:00Z",
+        "cpuPercent": 6.1,
+        "cpuPercentMax": 30.2,
+        "memoryBytes": 160000000,
+        "memoryBytesMax": 170000000,
+        "networkRxBytesPerSecond": 800.0,
+        "networkTxBytesPerSecond": 500.0
+      },
+      {
+        "time": "2026-11-22T22:00:00Z",
+        "cpuPercent": 7.4,
+        "cpuPercentMax": 44.0,
+        "memoryBytes": 175000000,
+        "memoryBytesMax": 190000000,
+        "networkRxBytesPerSecond": 900.0,
+        "networkTxBytesPerSecond": 600.0
+      },
+      {
+        "time": "2026-11-24T16:00:00Z",
+        "cpuPercent": 8.8,
+        "cpuPercentMax": 61.0,
+        "memoryBytes": 182000000,
+        "memoryBytesMax": 230000000,
+        "networkRxBytesPerSecond": 950.0,
+        "networkTxBytesPerSecond": 650.0
+      },
+      {
+        "time": "2026-11-26T10:00:00Z",
+        "cpuPercent": 9.5,
+        "cpuPercentMax": 22.0,
+        "memoryBytes": 201326592,
+        "memoryBytesMax": 210000000,
+        "networkRxBytesPerSecond": 1100.0,
+        "networkTxBytesPerSecond": 700.0
+      }
+    ],
+    "unsearched": []
+  }
+}

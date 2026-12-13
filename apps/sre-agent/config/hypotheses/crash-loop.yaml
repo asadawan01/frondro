@@ -1,0 +1,12 @@
+# yaml-language-server: $schema=../../schemas/hypothesis.schema.json
+# A failure mode (spec L2-M3-S06 §6.2; provisional, D29): no test on purpose, its signals decide it.
+apiVersion: sre.investigator/v1
+kind: Hypothesis
+metadata:
+  name: crash-loop
+  title: "A crash loop: the process keeps exiting"
+applies_to: [crash-restart]
+predicts: [lifecycle.started, lifecycle.exited]
+weights: {strong: 2.0, moderate: 1.0, weak: 0.4}
+strengths: {lifecycle.started: strong}
+blind_spots: [lifecycle.restart_count, health.status]

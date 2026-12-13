@@ -1,0 +1,9 @@
+# Build-context filter for apps/sre-agent/Dockerfile (L2-M3-I02 D13); the context is apps/sre-agent alone.
+**/.env*
+.venv
+**/__pycache__
+**/*.py[cod]
+.mypy_cache
+.ruff_cache
+.pytest_cache
+tests

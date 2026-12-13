@@ -1,0 +1,810 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "AnswerDeltas": {
+      "additionalProperties": false,
+      "description": "Coalescing of streamed text into AnswerDelta/NarrativeDelta (spec L2-M3-S03 D17).",
+      "properties": {
+        "min_chars": {
+          "description": "A delta is emitted once this many wait.",
+          "maximum": 4096,
+          "minimum": 1,
+          "title": "Min Chars",
+          "type": "integer"
+        },
+        "max_interval_ms": {
+          "description": "Or once this long has passed since the last delta.",
+          "maximum": 10000,
+          "minimum": 0,
+          "title": "Max Interval Ms",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "min_chars",
+        "max_interval_ms"
+      ],
+      "title": "AnswerDeltas",
+      "type": "object"
+    },
+    "BudgetLimits": {
+      "additionalProperties": false,
+      "properties": {
+        "tool_calls": {
+          "maximum": 100000,
+          "minimum": 1,
+          "title": "Tool Calls",
+          "type": "integer"
+        },
+        "model_calls": {
+          "maximum": 100000,
+          "minimum": 1,
+          "title": "Model Calls",
+          "type": "integer"
+        },
+        "tokens": {
+          "maximum": 1000000000,
+          "minimum": 1,
+          "title": "Tokens",
+          "type": "integer"
+        },
+        "wall_time_ms": {
+          "maximum": 604800000,
+          "minimum": 1000,
+          "title": "Wall Time Ms",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "tool_calls",
+        "model_calls",
+        "tokens",
+        "wall_time_ms"
+      ],
+      "title": "BudgetLimits",
+      "type": "object"
+    },
+    "Budgets": {
+      "additionalProperties": false,
+      "description": "Per turn and per conversation (🔶10; D11); the wire limit is never 0.",
+      "properties": {
+        "turn": {
+          "$ref": "#/$defs/BudgetLimits"
+        },
+        "conversation": {
+          "$ref": "#/$defs/BudgetLimits"
+        }
+      },
+      "required": [
+        "turn",
+        "conversation"
+      ],
+      "title": "Budgets",
+      "type": "object"
+    },
+    "BusyBackoff": {
+      "additionalProperties": false,
+      "properties": {
+        "max_retries": {
+          "description": "`busy` replies retried before BUSY (D6).",
+          "maximum": 5,
+          "minimum": 0,
+          "title": "Max Retries",
+          "type": "integer"
+        },
+        "base_delay_ms": {
+          "description": "The first retry's delay bound.",
+          "maximum": 10000,
+          "minimum": 50,
+          "title": "Base Delay Ms",
+          "type": "integer"
+        },
+        "max_delay_ms": {
+          "description": "The cap of the doubling delay.",
+          "maximum": 60000,
+          "minimum": 50,
+          "title": "Max Delay Ms",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "max_retries",
+        "base_delay_ms",
+        "max_delay_ms"
+      ],
+      "title": "BusyBackoff",
+      "type": "object"
+    },
+    "CacheBounds": {
+      "additionalProperties": false,
+      "properties": {
+        "max_entries": {
+          "description": "Results kept per conversation (LRU).",
+          "maximum": 4096,
+          "minimum": 1,
+          "title": "Max Entries",
+          "type": "integer"
+        },
+        "max_bytes": {
+          "description": "Bytes kept per conversation.",
+          "maximum": 67108864,
+          "minimum": 65536,
+          "title": "Max Bytes",
+          "type": "integer"
+        },
+        "live_ttl_ms": {
+          "description": "How long a result relative to now is reused (D9).",
+          "maximum": 86400000,
+          "minimum": 1000,
+          "title": "Live Ttl Ms",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "max_entries",
+        "max_bytes",
+        "live_ttl_ms"
+      ],
+      "title": "CacheBounds",
+      "type": "object"
+    },
+    "ConcurrencyClass": {
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "description": "Calls in flight; at most MCP's per-caller share of 2.",
+          "maximum": 2,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "per_host": {
+          "description": "One limit per host argument (no host: the key '*'); false: one overall.",
+          "title": "Per Host",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "limit",
+        "per_host"
+      ],
+      "title": "ConcurrencyClass",
+      "type": "object"
+    },
+    "ConversationConfig": {
+      "additionalProperties": false,
+      "description": "The conversation layer (spec L2-M3-S09 D6, D8).",
+      "properties": {
+        "history": {
+          "$ref": "#/$defs/HistoryBounds"
+        },
+        "evidence": {
+          "$ref": "#/$defs/EvidenceItems"
+        },
+        "lookup": {
+          "$ref": "#/$defs/LookupBounds"
+        }
+      },
+      "required": [
+        "history",
+        "evidence",
+        "lookup"
+      ],
+      "title": "ConversationConfig",
+      "type": "object"
+    },
+    "EvidenceBounds": {
+      "additionalProperties": false,
+      "properties": {
+        "excerpt_max_chars": {
+          "description": "An evidence excerpt's cap.",
+          "maximum": 16384,
+          "minimum": 256,
+          "title": "Excerpt Max Chars",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "excerpt_max_chars"
+      ],
+      "title": "EvidenceBounds",
+      "type": "object"
+    },
+    "EvidenceItems": {
+      "additionalProperties": false,
+      "description": "The compact cited evidence items each model request carries (spec L2-M3-S09 D8; the spec's EvidenceBounds,\nrenamed because `mcp.evidence` already owns that name).",
+      "properties": {
+        "items": {
+          "description": "Evidence records passed to the model per request.",
+          "maximum": 200,
+          "minimum": 1,
+          "title": "Items",
+          "type": "integer"
+        },
+        "item_chars": {
+          "description": "The cap on each record's text.",
+          "maximum": 10000,
+          "minimum": 100,
+          "title": "Item Chars",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "items",
+        "item_chars"
+      ],
+      "title": "EvidenceItems",
+      "type": "object"
+    },
+    "HistoryBounds": {
+      "additionalProperties": false,
+      "description": "The conversation history each model request carries (spec L2-M3-S09 D8); in characters.",
+      "properties": {
+        "turns": {
+          "description": "Answered turns passed verbatim to the model.",
+          "maximum": 50,
+          "minimum": 1,
+          "title": "Turns",
+          "type": "integer"
+        },
+        "turn_chars": {
+          "description": "The cap on each history message and on the current message.",
+          "maximum": 60000,
+          "minimum": 200,
+          "title": "Turn Chars",
+          "type": "integer"
+        },
+        "summary_chars": {
+          "description": "The rolling summary's bound.",
+          "maximum": 100000,
+          "minimum": 200,
+          "title": "Summary Chars",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "turns",
+        "turn_chars",
+        "summary_chars"
+      ],
+      "title": "HistoryBounds",
+      "type": "object"
+    },
+    "ListBounds": {
+      "additionalProperties": false,
+      "description": "ListConversations paging (spec L2-M3-S08 D14).",
+      "properties": {
+        "default_page": {
+          "description": "ListConversations page_size 0.",
+          "maximum": 1000,
+          "minimum": 1,
+          "title": "Default Page",
+          "type": "integer"
+        },
+        "max_page": {
+          "description": "The cap on page_size.",
+          "maximum": 1000,
+          "minimum": 1,
+          "title": "Max Page",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "default_page",
+        "max_page"
+      ],
+      "title": "ListBounds",
+      "type": "object"
+    },
+    "LlmConfig": {
+      "additionalProperties": false,
+      "description": "The LLM client (spec L2-M3-S03 D21). No endpoint: the API base URL is fixed in code (D15).",
+      "properties": {
+        "call_timeout_ms": {
+          "description": "One request's whole deadline.",
+          "maximum": 900000,
+          "minimum": 1000,
+          "title": "Call Timeout Ms",
+          "type": "integer"
+        },
+        "models_check_retry_ms": {
+          "description": "How often a transient start-up model check runs again (D7).",
+          "maximum": 3600000,
+          "minimum": 1000,
+          "title": "Models Check Retry Ms",
+          "type": "integer"
+        },
+        "max_output_chars": {
+          "description": "Streamed text, refusal and argument characters one request may return (D6).",
+          "maximum": 1000000,
+          "minimum": 1000,
+          "title": "Max Output Chars",
+          "type": "integer"
+        },
+        "retry": {
+          "$ref": "#/$defs/ModelRetry"
+        },
+        "answer_deltas": {
+          "$ref": "#/$defs/AnswerDeltas"
+        }
+      },
+      "required": [
+        "call_timeout_ms",
+        "models_check_retry_ms",
+        "max_output_chars",
+        "retry",
+        "answer_deltas"
+      ],
+      "title": "LlmConfig",
+      "type": "object"
+    },
+    "LookupBounds": {
+      "additionalProperties": false,
+      "properties": {
+        "max_steps": {
+          "description": "Model steps of one lookup turn.",
+          "maximum": 20,
+          "minimum": 1,
+          "title": "Max Steps",
+          "type": "integer"
+        },
+        "max_calls_per_step": {
+          "description": "MCP reads one step may make.",
+          "maximum": 10,
+          "minimum": 1,
+          "title": "Max Calls Per Step",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "max_steps",
+        "max_calls_per_step"
+      ],
+      "title": "LookupBounds",
+      "type": "object"
+    },
+    "McpConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "endpoint": {
+          "description": "The backend's MCP endpoint (POST /mcp).",
+          "maxLength": 200,
+          "pattern": "^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~-]+)*/?$",
+          "title": "Endpoint",
+          "type": "string"
+        },
+        "call_timeout_ms": {
+          "description": "One call's deadline.",
+          "maximum": 60000,
+          "minimum": 1000,
+          "title": "Call Timeout Ms",
+          "type": "integer"
+        },
+        "readiness_retry_ms": {
+          "description": "How often a not-ready gateway probes again (D3).",
+          "maximum": 600000,
+          "minimum": 1000,
+          "title": "Readiness Retry Ms",
+          "type": "integer"
+        },
+        "busy": {
+          "$ref": "#/$defs/BusyBackoff"
+        },
+        "classes": {
+          "description": "The concurrency classes, matching MCP's shares (D5).",
+          "minProperties": 1,
+          "patternProperties": {
+            "^[a-z][a-z0-9_]*$": {
+              "$ref": "#/$defs/ConcurrencyClass"
+            }
+          },
+          "propertyNames": {
+            "maxLength": 63
+          },
+          "title": "Classes",
+          "type": "object"
+        },
+        "tools": {
+          "description": "Every tool the gateway may call, with its classes; readiness needs all of them listed (D4).",
+          "minProperties": 1,
+          "patternProperties": {
+            "^[a-z][a-z0-9_]*$": {
+              "$ref": "#/$defs/ToolRule"
+            }
+          },
+          "propertyNames": {
+            "maxLength": 63
+          },
+          "title": "Tools",
+          "type": "object"
+        },
+        "cache": {
+          "$ref": "#/$defs/CacheBounds"
+        },
+        "evidence": {
+          "$ref": "#/$defs/EvidenceBounds"
+        },
+        "redaction": {
+          "$ref": "#/$defs/Redaction"
+        }
+      },
+      "required": [
+        "endpoint",
+        "call_timeout_ms",
+        "readiness_retry_ms",
+        "busy",
+        "classes",
+        "tools",
+        "cache",
+        "evidence",
+        "redaction"
+      ],
+      "title": "McpConfig",
+      "type": "object"
+    },
+    "Metadata": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "description": "The document's name, a lower-case slug.",
+          "maxLength": 63,
+          "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+          "title": "Name",
+          "type": "string"
+        },
+        "title": {
+          "anyOf": [
+            {
+              "maxLength": 120,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Title"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "Metadata",
+      "type": "object"
+    },
+    "ModelRetry": {
+      "additionalProperties": false,
+      "description": "LangGraph RetryPolicy numbers for one model request (spec L2-M3-S03 D5); backoff_factor is 2, jitter on.",
+      "properties": {
+        "max_attempts": {
+          "description": "Requests per call, the first included.",
+          "maximum": 5,
+          "minimum": 1,
+          "title": "Max Attempts",
+          "type": "integer"
+        },
+        "initial_interval_ms": {
+          "description": "The first retry's base delay.",
+          "maximum": 60000,
+          "minimum": 100,
+          "title": "Initial Interval Ms",
+          "type": "integer"
+        },
+        "max_interval_ms": {
+          "description": "The cap of the doubling delay.",
+          "maximum": 300000,
+          "minimum": 100,
+          "title": "Max Interval Ms",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "max_attempts",
+        "initial_interval_ms",
+        "max_interval_ms"
+      ],
+      "title": "ModelRetry",
+      "type": "object"
+    },
+    "ProviderConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "flags": {
+          "description": "What the provider supports; a node's needs must be among them.",
+          "items": {
+            "enum": [
+              "streaming",
+              "function_calling",
+              "strict_functions"
+            ],
+            "type": "string"
+          },
+          "title": "Flags",
+          "type": "array"
+        },
+        "models": {
+          "description": "A model id per role (RoleModel in investigator.proto).",
+          "minProperties": 1,
+          "patternProperties": {
+            "^[a-z][a-z0-9_]*$": {
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]*$",
+              "type": "string"
+            }
+          },
+          "propertyNames": {
+            "maxLength": 63
+          },
+          "title": "Models",
+          "type": "object"
+        }
+      },
+      "required": [
+        "flags",
+        "models"
+      ],
+      "title": "ProviderConfig",
+      "type": "object"
+    },
+    "Providers": {
+      "additionalProperties": false,
+      "description": "The two providers (the Provider enum and SRE_LLM_PROVIDER values); both are checked (D8).",
+      "properties": {
+        "openai_api_key": {
+          "$ref": "#/$defs/ProviderConfig"
+        },
+        "chatgpt_plan": {
+          "$ref": "#/$defs/ProviderConfig"
+        }
+      },
+      "required": [
+        "openai_api_key",
+        "chatgpt_plan"
+      ],
+      "title": "Providers",
+      "type": "object"
+    },
+    "Redaction": {
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "default": true,
+          "description": "On by default (L2 choice 10a).",
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "patterns": {
+          "description": "Applied in order (D13).",
+          "items": {
+            "$ref": "#/$defs/RedactionPattern"
+          },
+          "title": "Patterns",
+          "type": "array"
+        }
+      },
+      "title": "Redaction",
+      "type": "object"
+    },
+    "RedactionPattern": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "maxLength": 63,
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "title": "Name",
+          "type": "string"
+        },
+        "regex": {
+          "description": "A Python regex.",
+          "maxLength": 512,
+          "minLength": 1,
+          "title": "Regex",
+          "type": "string"
+        },
+        "replacement": {
+          "description": "re.sub's replacement; it may reference only groups the regex defines.",
+          "maxLength": 128,
+          "title": "Replacement",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "regex",
+        "replacement"
+      ],
+      "title": "RedactionPattern",
+      "type": "object"
+    },
+    "Retention": {
+      "additionalProperties": false,
+      "description": "Whichever removes first (spec L2-M3-S08 D14, D21): age bounds stored excerpts, count bounds volume.",
+      "properties": {
+        "max_age": {
+          "description": "Conversations idle longer are removed (never one with an open turn).",
+          "maxLength": 8,
+          "pattern": "^[1-9][0-9]*[mhd]$",
+          "title": "Max Age",
+          "type": "string"
+        },
+        "max_conversations": {
+          "description": "Only the newest are kept.",
+          "maximum": 100000,
+          "minimum": 1,
+          "title": "Max Conversations",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "max_age",
+        "max_conversations"
+      ],
+      "title": "Retention",
+      "type": "object"
+    },
+    "ServerConfig": {
+      "additionalProperties": false,
+      "description": "The gRPC server and its persistence (spec L2-M3-S08 D14); provisional, tuned by L2-M3-X04.",
+      "properties": {
+        "max_running_turns": {
+          "description": "Turns running at once (N).",
+          "maximum": 32,
+          "minimum": 1,
+          "title": "Max Running Turns",
+          "type": "integer"
+        },
+        "scopes_held": {
+          "description": "Conversations whose scope stays in memory.",
+          "maximum": 256,
+          "minimum": 1,
+          "title": "Scopes Held",
+          "type": "integer"
+        },
+        "subscriber_buffer": {
+          "description": "Events one stream may lag by.",
+          "maximum": 65536,
+          "minimum": 16,
+          "title": "Subscriber Buffer",
+          "type": "integer"
+        },
+        "message_chars": {
+          "description": "The bound on a message's text.",
+          "maximum": 60000,
+          "minimum": 1,
+          "title": "Message Chars",
+          "type": "integer"
+        },
+        "list": {
+          "$ref": "#/$defs/ListBounds"
+        },
+        "retention": {
+          "$ref": "#/$defs/Retention"
+        }
+      },
+      "required": [
+        "max_running_turns",
+        "scopes_held",
+        "subscriber_buffer",
+        "message_chars",
+        "list",
+        "retention"
+      ],
+      "title": "ServerConfig",
+      "type": "object"
+    },
+    "ToolRule": {
+      "additionalProperties": false,
+      "properties": {
+        "classes": {
+          "description": "The concurrency classes a call takes.",
+          "items": {
+            "maxLength": 63,
+            "pattern": "^[a-z][a-z0-9_]*$",
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Classes",
+          "type": "array"
+        },
+        "when_any": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WhenAny"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "If the call sets any of these arguments, these classes replace the base ones."
+        }
+      },
+      "required": [
+        "classes"
+      ],
+      "title": "ToolRule",
+      "type": "object"
+    },
+    "WhenAny": {
+      "additionalProperties": false,
+      "properties": {
+        "arguments": {
+          "description": "Arguments that switch the classes.",
+          "items": {
+            "maxLength": 63,
+            "pattern": "^[a-z][a-z0-9_]*$",
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Arguments",
+          "type": "array"
+        },
+        "classes": {
+          "description": "The classes used instead of the base.",
+          "items": {
+            "maxLength": 63,
+            "pattern": "^[a-z][a-z0-9_]*$",
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Classes",
+          "type": "array"
+        }
+      },
+      "required": [
+        "arguments",
+        "classes"
+      ],
+      "title": "WhenAny",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "apiVersion": {
+      "const": "sre.investigator/v1",
+      "title": "Apiversion",
+      "type": "string"
+    },
+    "metadata": {
+      "$ref": "#/$defs/Metadata"
+    },
+    "kind": {
+      "const": "AgentConfig",
+      "title": "Kind",
+      "type": "string"
+    },
+    "providers": {
+      "$ref": "#/$defs/Providers"
+    },
+    "llm": {
+      "$ref": "#/$defs/LlmConfig"
+    },
+    "mcp": {
+      "$ref": "#/$defs/McpConfig"
+    },
+    "budgets": {
+      "$ref": "#/$defs/Budgets"
+    },
+    "conversation": {
+      "$ref": "#/$defs/ConversationConfig"
+    },
+    "server": {
+      "$ref": "#/$defs/ServerConfig"
+    }
+  },
+  "required": [
+    "apiVersion",
+    "metadata",
+    "kind",
+    "providers",
+    "llm",
+    "mcp",
+    "budgets",
+    "conversation",
+    "server"
+  ],
+  "title": "AgentConfig",
+  "type": "object"
+}

@@ -1,0 +1,12 @@
+# yaml-language-server: $schema=../../schemas/hypothesis.schema.json
+# A failure mode (spec L2-M3-S06 §6.2; provisional, D29): more incoming work than usual.
+apiVersion: sre.investigator/v1
+kind: Hypothesis
+metadata:
+  name: traffic-burst
+  title: "A burst of incoming traffic"
+applies_to: [cpu-spike, memory-spike, error-burst]
+predicts: [cpu.rise, memory.rise, correlation.errors_cpu]
+weights: {strong: 2.0, moderate: 1.0, weak: 0.4}
+strengths: {memory.rise: weak, correlation.errors_cpu: weak}
+blind_spots: [traffic.request_rate]

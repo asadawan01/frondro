@@ -1,0 +1,94 @@
+{
+  "source": "statsHistoryOut (statshistory.go:36-75): the raw tier failed, a partial answer; docs/mcp.md:376-377 (D-232)",
+  "result": {
+    "hostId": "host_01",
+    "containerId": "14c2529eb4498c5d1ffd6915d05bf58a91bdda796af59f41d480d11c099d0479",
+    "containerName": "api",
+    "from": "2026-11-19T10:00:00Z",
+    "to": "2026-11-26T10:00:00Z",
+    "stepSeconds": 151200,
+    "coverage": 0.75,
+    "segments": [
+      {
+        "from": "2026-11-19T10:00:00Z",
+        "to": "2026-11-25T10:00:00Z",
+        "stepSeconds": 60,
+        "tier": "rollup",
+        "status": "ok"
+      },
+      {
+        "from": "2026-11-25T10:00:00Z",
+        "to": "2026-11-26T10:00:00Z",
+        "stepSeconds": 10,
+        "tier": "raw",
+        "status": "unavailable"
+      }
+    ],
+    "cpuPercent": {
+      "latest": 9.5,
+      "min": 4.0,
+      "avg": 7.9,
+      "max": 61.0
+    },
+    "memoryBytes": null,
+    "networkRxBytesPerSecond": {
+      "latest": 1100.0,
+      "min": 300.0,
+      "avg": 900.0,
+      "max": 5100.0
+    },
+    "networkTxBytesPerSecond": {
+      "latest": 700.0,
+      "min": 200.0,
+      "avg": 600.0,
+      "max": 3900.0
+    },
+    "memoryLimitBytes": 536870912,
+    "onlineCpus": 2,
+    "points": [
+      {
+        "time": "2026-11-21T04:00:00Z",
+        "cpuPercent": 6.1,
+        "cpuPercentMax": 30.2,
+        "memoryBytes": null,
+        "memoryBytesMax": null,
+        "networkRxBytesPerSecond": 800.0,
+        "networkTxBytesPerSecond": 500.0
+      },
+      {
+        "time": "2026-11-22T22:00:00Z",
+        "cpuPercent": 7.4,
+        "cpuPercentMax": 44.0,
+        "memoryBytes": null,
+        "memoryBytesMax": null,
+        "networkRxBytesPerSecond": 900.0,
+        "networkTxBytesPerSecond": 600.0
+      },
+      {
+        "time": "2026-11-24T16:00:00Z",
+        "cpuPercent": 8.8,
+        "cpuPercentMax": 61.0,
+        "memoryBytes": null,
+        "memoryBytesMax": null,
+        "networkRxBytesPerSecond": 950.0,
+        "networkTxBytesPerSecond": 650.0
+      },
+      {
+        "time": "2026-11-26T10:00:00Z",
+        "cpuPercent": null,
+        "cpuPercentMax": null,
+        "memoryBytes": null,
+        "memoryBytesMax": null,
+        "networkRxBytesPerSecond": null,
+        "networkTxBytesPerSecond": null
+      }
+    ],
+    "unsearched": [
+      {
+        "hostId": "host_02",
+        "status": "offline",
+        "error": "host_unavailable"
+      }
+    ]
+  }
+}

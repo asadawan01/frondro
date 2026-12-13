@@ -1,0 +1,146 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "AddedHypotheses": {
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "description": "The most hypotheses the model may add.",
+          "maximum": 3,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "weight": {
+          "description": "The log-odds weight of each of their lines.",
+          "exclusiveMinimum": 0,
+          "title": "Weight",
+          "type": "number"
+        }
+      },
+      "required": [
+        "limit",
+        "weight"
+      ],
+      "title": "AddedHypotheses",
+      "type": "object"
+    },
+    "Metadata": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "description": "The document's name, a lower-case slug.",
+          "maxLength": 63,
+          "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+          "title": "Name",
+          "type": "string"
+        },
+        "title": {
+          "anyOf": [
+            {
+              "maxLength": 120,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Title"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "Metadata",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "apiVersion": {
+      "const": "sre.investigator/v1",
+      "title": "Apiversion",
+      "type": "string"
+    },
+    "metadata": {
+      "$ref": "#/$defs/Metadata"
+    },
+    "kind": {
+      "const": "Playbook",
+      "title": "Kind",
+      "type": "string"
+    },
+    "symptom": {
+      "maxLength": 63,
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+      "title": "Symptom",
+      "type": "string"
+    },
+    "seed": {
+      "description": "Hypothesis metadata.name values.",
+      "items": {
+        "maxLength": 63,
+        "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+        "type": "string"
+      },
+      "maxItems": 10,
+      "minItems": 1,
+      "title": "Seed",
+      "type": "array"
+    },
+    "gather_first": {
+      "description": "MCP tool names (checked live by S02).",
+      "items": {
+        "maxLength": 63,
+        "pattern": "^[a-z][a-z0-9_]*$",
+        "type": "string"
+      },
+      "title": "Gather First",
+      "type": "array"
+    },
+    "baselines": {
+      "description": "The recon's baseline windows; empty: the default (24h, 7d).",
+      "items": {
+        "maxLength": 8,
+        "pattern": "^[1-9][0-9]*[mhd]$",
+        "type": "string"
+      },
+      "maxItems": 3,
+      "title": "Baselines",
+      "type": "array"
+    },
+    "keywords": {
+      "description": "Question words that pick this playbook.",
+      "items": {
+        "maxLength": 32,
+        "pattern": "^[a-z0-9]+$",
+        "type": "string"
+      },
+      "title": "Keywords",
+      "type": "array"
+    },
+    "added": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/AddedHypotheses"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Absent: the model may not add hypotheses."
+    }
+  },
+  "required": [
+    "apiVersion",
+    "metadata",
+    "kind",
+    "symptom",
+    "seed"
+  ],
+  "title": "Playbook",
+  "type": "object"
+}

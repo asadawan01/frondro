@@ -1,0 +1,13 @@
+# golangci-lint configuration -- v2 format (golangci-lint 2.x).
+# The six linters below are the floor mandated by MVP-M1-I01; later tasks may add
+# to the list but must not remove one. Validated executably by `golangci-lint
+# config verify`, which `make lint` runs before `golangci-lint run`.
+version: "2"
+linters:
+  enable:
+    - errcheck
+    - govet
+    - staticcheck
+    - ineffassign
+    - unused
+    - gosec

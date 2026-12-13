@@ -1,0 +1,9 @@
+# Build scripts are opt-in per dependency (pnpm >= 10). Each entry is a deliberate decision.
+#
+# protobufjs: false — pulled in transitively by centrifuge@5.7.4 (MVP-M2-W02 D12). Its
+# postinstall only prepares the protobuf codegen CLI, and this project never imports the
+# `centrifuge/build/protobuf` entry point: MVP_SCOPE.md:366 puts JSON on the browser wire.
+# Denying it keeps `make web-deps` hermetic and deterministic.
+allowBuilds:
+  protobufjs: false
+  unrs-resolver: true

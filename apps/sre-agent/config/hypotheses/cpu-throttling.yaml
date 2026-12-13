@@ -1,0 +1,14 @@
+# yaml-language-server: $schema=../../schemas/hypothesis.schema.json
+# A failure mode (spec L2-M3-S06 §6.2; provisional, D29): its only test is a static blind spot (D16).
+apiVersion: sre.investigator/v1
+kind: Hypothesis
+metadata:
+  name: cpu-throttling
+  title: "CPU throttled at its quota"
+applies_to: [cpu-spike, error-burst]
+predicts: [cpu.rise, correlation.errors_cpu]
+tests:
+  - {use: metrics.cpu_throttling, cost: 1}
+weights: {strong: 2.0, moderate: 1.0, weak: 0.4}
+strengths: {correlation.errors_cpu: weak}
+blind_spots: [cpu.throttled_periods]

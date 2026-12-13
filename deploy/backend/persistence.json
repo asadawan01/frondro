@@ -1,0 +1,9 @@
+{
+  "_comment": "Registry seed (MVP-M1-B03; L2-M4-X08 D5): hostctl add copies these users and hosts into <state>/registry/persistence.json when it creates it, and gives user admin a generated password, written to <state>/admin_password with only its bcrypt hash in the registry. The admin hash below is a test fixture that no install uses.",
+  "users": [
+    { "username": "admin", "password_hash": "$2a$10$Uh.g3ylFxgUP1.d9LCn9X./wUGGN5TyFANSSmNVYag75dbTRJo5Si", "role": "admin" }
+  ],
+  "hosts": [
+    { "host_id": "host_01", "name": "Local Docker host", "description": "The compose agent's Docker engine" }
+  ]
+}

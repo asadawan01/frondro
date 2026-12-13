@@ -1,0 +1,14 @@
+# yaml-language-server: $schema=../../schemas/hypothesis.schema.json
+# A failure mode (spec L2-M3-S06 §6.2; provisional, D29): another container took the host's resources.
+apiVersion: sre.investigator/v1
+kind: Hypothesis
+metadata:
+  name: noisy-neighbour
+  title: "A noisy neighbour on the same host"
+applies_to: [cpu-spike, memory-spike, error-burst]
+predicts: [logs.error_burst]
+tests:
+  - {use: neighbours.concurrent_rise, cost: 3}
+weights: {strong: 2.0, moderate: 1.0, weak: 0.4}
+strengths: {logs.error_burst: weak, neighbours.concurrent_rise: strong}
+blind_spots: [host.metrics]

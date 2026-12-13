@@ -1,0 +1,1552 @@
+/* The SRE agent chat (L2-M3-W05 D32). Imported only by the two pages under app/(app)/sre/ and, since
+   L2-M3-W14 (🔶13, D14), by Investigate's side panel (src/features/sre/SrePanel.tsx); every class
+   prefixed sre- (global CSS is not removed on navigation), tokens.css values only, motion through the
+   --t-* / --ease-* tokens (reduced motion is handled in base.css), nothing remote.
+   L2-M3-W09: v0's case-first look (D18, D21, D29) — the case column and /sre on --bg-window, the
+   thread column on --panel, the composer on --composer, excerpts and code chips on --code; borders
+   are opaque roles; state is an icon and a word, never colour alone. */
+
+/* ================= Page frame ================= */
+/* L2-M3-W14 (🔶13, D13): every body's root, in the /sre pages and in Investigate's panel. The chat's
+   breakpoints are this frame's width, not the window's: today's window widths minus the default
+   300 px sidebar (SIDEBAR_WIDTH.default), so the full page changes layout where it did. A container
+   styles only its descendants, so the frame sits above .sre-page--chat. */
+.sre-frame {
+  container: sre-frame / inline-size;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.sre-page {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+  overflow-y: auto;
+  padding: var(--s-6) var(--s-6);
+  background: var(--bg-window);
+}
+.sre-page__inner {
+  width: 100%;
+  max-width: 920px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+}
+.sre-reconnecting {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+  color: var(--label-2);
+  font-size: var(--text-footnote);
+}
+.sre-reconnecting svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* ================= The chat: two columns (D21, owner change 2026-11-29) =================
+   One column in DOM order (case, then thread) below a 724 px chat, where the page scrolls; side by
+   side from a 724 px chat, where each column scrolls on its own and the composer docks under the
+   thread. The thread column is 300 px wide below a 980 px chat and 340 px (v0) from it. L2-M3-W14
+   (🔶13, D13) made these `sre-frame` container queries, amending b1a945c's window widths: at the
+   default 300 px sidebar a 724 / 980 px chat is a 1024 / 1280 px window, and a narrower or collapsed
+   sidebar, or Investigate's panel, brings the layouts in where the chat's width says. The case column
+   is a size container (`sre-case`): the grids inside it follow its width, not the window's.
+   Owner change 2026-11-29 (HOTFIX: sre-thread-column-width): the thread column has `min-width: 0`, so
+   wide content (a Markdown table) scrolls inside it instead of widening it, as a flex item's automatic
+   minimum (its min-content width) used to. Its width is the viewer's preference `--sre-thread-w` from
+   ThreadResizer.tsx, clamped here to [280 px, min(720 px, the chat − 360 px)]. */
+.sre-page--chat {
+  gap: 0;
+  padding: 0;
+}
+.sre-page--chat > .banner,
+.sre-page--chat > .sre-reconnecting {
+  flex: none;
+  margin: var(--s-3) var(--s-5) 0;
+}
+.sre-chat {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.sre-chat__case {
+  container: sre-case / inline-size;
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  max-width: 1040px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-6);
+  padding: var(--s-6) var(--s-5);
+}
+.sre-chat__side {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--panel);
+  border-top: 1px solid var(--separator-strong);
+}
+.sre-chat__resize {
+  display: none;
+}
+.sre-chat[data-resizing] {
+  cursor: col-resize;
+  user-select: none;
+}
+.sre-chat__sidehead {
+  flex: none;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s-2);
+  padding: var(--s-3) var(--s-4);
+  border-bottom: 1px solid var(--separator-strong);
+}
+.sre-chat__title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--label-1);
+}
+.sre-chat__count {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--label-2);
+}
+/* was @media (min-width: 768px) — L2-M3-W14 D13 */
+@container sre-frame (min-width: 468px) {
+  .sre-chat__case {
+    padding: var(--s-8);
+  }
+}
+/* was @media (min-width: 1024px), b1a945c — L2-M3-W14 D13 */
+@container sre-frame (min-width: 724px) {
+  .sre-page--chat {
+    overflow: hidden;
+  }
+  .sre-chat {
+    flex-direction: row;
+    overflow: hidden;
+  }
+  .sre-chat__case {
+    max-width: none;
+    margin: 0;
+    overflow-y: auto;
+  }
+  .sre-chat__case > * {
+    width: 100%;
+    max-width: 1040px;
+    margin-inline: auto;
+  }
+  .sre-chat__side {
+    flex: 0 0 clamp(280px, var(--sre-thread-w, 300px), min(720px, 100% - 360px));
+    border-top: 0;
+    border-left: 1px solid var(--separator-strong);
+  }
+  .sre-chat__resize {
+    position: relative;
+    z-index: 1;
+    display: block;
+    flex: none;
+    width: 8px;
+    margin-inline: -4px;
+    cursor: col-resize;
+    touch-action: none;
+  }
+  .sre-chat__resize::after {
+    content: "";
+    position: absolute;
+    inset: 0 3px;
+    transition: background var(--t-fast) var(--ease-out);
+  }
+  .sre-chat__resize:hover::after,
+  .sre-chat__resize:focus-visible::after,
+  .sre-chat[data-resizing] .sre-chat__resize::after {
+    background: var(--accent);
+  }
+  .sre-chat__resize:focus-visible {
+    outline: none;
+  }
+  .sre-chat__side .sre-thread {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+  }
+  .sre-chat__side .sre-composer {
+    position: static;
+  }
+}
+/* was @media (min-width: 1280px) — L2-M3-W14 D13 */
+@container sre-frame (min-width: 980px) {
+  .sre-chat__side {
+    flex-basis: clamp(280px, var(--sre-thread-w, 340px), min(720px, 100% - 360px));
+  }
+}
+
+/* ================= The case kicker and the case view ================= */
+.sre-case__kicker {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s-2) var(--s-3);
+  font-size: 11px;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  color: var(--label-2);
+}
+.sre-case__label {
+  color: var(--signal);
+}
+.sre-case {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-6);
+  min-width: 0;
+}
+
+/* ================= The verdict header (§6.3) ================= */
+.sre-verdict {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-5);
+  padding-bottom: var(--s-6);
+  border-bottom: 1px solid var(--separator-strong);
+}
+.sre-verdict__nav {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s-2) var(--s-3);
+}
+.sre-verdict__kicker {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--label-2);
+}
+.sre-verdict__stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-1);
+}
+.sre-verdict__follow {
+  margin-left: var(--s-2);
+}
+.sre-verdict__question,
+.sre-verdict__state,
+.sre-verdict__line {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--body-ink);
+  overflow-wrap: anywhere;
+}
+.sre-verdict__body {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: var(--s-5);
+}
+.sre-verdict__main {
+  flex: 1 1 320px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+.sre-verdict__headline {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  margin: 0;
+  font-size: 26px;
+  font-weight: 600;
+  line-height: 1.15;
+  color: var(--label-1);
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+.sre-verdict__headline svg {
+  width: 22px;
+  height: 22px;
+  flex: none;
+  color: var(--signal);
+}
+/* was @media (min-width: 768px) — L2-M3-W14 D13 */
+@container sre-frame (min-width: 468px) {
+  .sre-verdict__headline {
+    font-size: 28px;
+  }
+}
+.sre-verdict__state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--label-2);
+}
+.sre-verdict__state svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+.sre-verdict[data-verdict="concluded"] .sre-verdict__state {
+  color: var(--green-text);
+}
+.sre-verdict[data-verdict="over_budget"] .sre-verdict__state,
+.sre-verdict[data-verdict="paused"] .sre-verdict__state,
+.sre-verdict[data-verdict="cancelled"] .sre-verdict__state {
+  color: var(--orange-text);
+}
+.sre-verdict[data-verdict="failed"] .sre-verdict__state {
+  color: var(--red-text);
+}
+.sre-verdict__confidence {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  margin: 0;
+}
+.sre-verdict__confidence figcaption {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 11px;
+  color: var(--label-2);
+}
+.sre-verdict__conf-title {
+  font-weight: 600;
+  color: var(--label-1);
+}
+.sre-verdict__conf-value {
+  font-family: var(--font-mono);
+}
+.sre-verdict__notes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.sre-verdict__notes li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border: 1px solid var(--separator-strong);
+  border-radius: var(--r-sm);
+  font-size: 12px;
+  color: var(--body-ink);
+}
+.sre-verdict__notes svg {
+  width: 13px;
+  height: 13px;
+  flex: none;
+}
+
+/* ================= The incident canvas (§6.6) ================= */
+.sre-canvas {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--separator-strong);
+  border-radius: var(--r-md);
+  background: var(--bg-window);
+  overflow: hidden;
+}
+.sre-canvas__title {
+  margin: 0;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--separator);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--label-1);
+}
+.sre-canvas__scope {
+  position: absolute;
+  top: 12px;
+  right: 16px;
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--label-2);
+}
+.sre-canvas__body {
+  padding: var(--s-4);
+}
+.sre-canvas__sub {
+  margin: var(--s-2) 0 0;
+  padding-top: var(--s-3);
+  border-top: 1px solid var(--separator);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--label-2);
+}
+
+/* ================= The tabs (§6.2; APG, D10) ================= */
+.sre-tabs__list {
+  display: flex;
+  gap: 20px;
+  border-bottom: 1px solid var(--separator-strong);
+}
+.sre-tabs__tab {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  padding: 0 0 8px;
+  margin-bottom: -1px;
+  border-bottom: 2px solid transparent;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--label-2);
+  transition:
+    border-color var(--t-fast) var(--ease-out),
+    color var(--t-fast) var(--ease-out);
+}
+.sre-tabs__tab:hover {
+  color: var(--label-1);
+}
+.sre-tabs__tab[aria-selected="true"] {
+  color: var(--label-1);
+  border-bottom-color: var(--signal);
+}
+.sre-tabs__tab:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.sre-tabs__count {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--label-2);
+}
+.sre-tabs__count[data-live] {
+  color: var(--signal);
+}
+.sre-tabs__panel {
+  padding-top: var(--s-5);
+}
+.sre-tabs__panel[hidden] {
+  display: none;
+}
+.sre-tabs__panel:focus-visible {
+  outline-offset: 4px;
+}
+.sre-tabs__panel section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  min-width: 0;
+}
+.sre-tabs__panel h3,
+.sre-tabs__panel h4 {
+  margin: 0;
+}
+
+/* Findings: the board left, the case file right, once the case column is 560 px wide (v0 findings). */
+.sre-findings {
+  display: grid;
+  gap: var(--s-6);
+}
+@container sre-case (min-width: 560px) {
+  .sre-findings:has(> .sre-findings__case) {
+    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  }
+}
+.sre-run {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-6);
+}
+
+/* ================= The Evidence tab (§6.4) ================= */
+.sre-evidence {
+  display: grid;
+  gap: 1px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--separator);
+  border-radius: var(--r-md);
+  background: var(--separator);
+  overflow: hidden;
+}
+@container sre-case (min-width: 480px) {
+  .sre-evidence {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
+.sre-evidence__item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  min-width: 0;
+  padding: var(--s-3);
+  background: var(--bg-window);
+}
+.sre-evidence__head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+}
+.sre-evidence__source {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--label-2);
+  overflow-wrap: anywhere;
+}
+.sre-evidence__cited {
+  margin-left: auto;
+  padding: 1px 6px;
+  border-radius: var(--r-sm);
+  background: var(--signal-soft);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--signal);
+}
+.sre-evidence__where,
+.sre-evidence__when,
+.sre-evidence__from {
+  margin: 0;
+  font-size: 12px;
+  color: var(--label-2);
+}
+.sre-evidence__excerpt {
+  margin: 0;
+  padding: var(--s-2);
+  border-radius: var(--r-sm);
+  background: var(--code);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--body-ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* ================= Thread (§6.5) =================
+   v0's rail: a hairline down the column and a dot per block; the selected turn adds a wider
+   `--signal` segment on the rail and the pressed button (D30), so it is marked by shape as well as
+   colour. Owner change 2026-11-29 (HOTFIX: sre-thread-rail-selection): the segment rides the rail;
+   W09's 2 px inset rule on the turn's left edge ran 6.5 px beside it, a second line just clear of
+   the dots. The hairline, the dots and the segment centre on `--sre-rail-x`, measured from a
+   turn's left edge.
+   Owner change 2026-11-29 (HOTFIX: sre-thread-rail-scroll): the hairline is the thread's own
+   background, attached `local`, so it spans the whole scrolled height. An absolute `::before`
+   inside the scrolling thread (from 1024 px) took the scrollport's height and ended partway down
+   a long conversation.
+   Owner change 2026-11-30 (HOTFIX: sre-user-message-unrailed): the user's message is off the rail,
+   flush with the thread's left edge, with no dot and no label (Thread.tsx), so the hairline can no
+   longer run the whole thread: the user's surface is a translucent fill and the line would show
+   through it. Each agent block draws its own stretch instead, `::before` from its dot to its foot,
+   and the selected turn widens that same stretch into the `--signal` segment (D30), so the two can
+   never overlap. The dot is the block's `::after`, painted after the line without a z-index. Both
+   are boxes inside the block, so they scroll with it (no `local` background needed) and keep the
+   one `--sre-rail-x` centre. */
+.sre-thread {
+  --sre-rail-x: 7.5px;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-5);
+  padding: var(--s-4);
+}
+.sre-turn {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  animation: rise-in var(--t-med) var(--ease-out) both;
+}
+.sre-turn__user,
+.sre-turn__agent {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  font-size: 13px;
+  color: var(--body-ink);
+}
+.sre-turn__agent {
+  padding-left: 24px;
+}
+.sre-turn__agent::before {
+  content: "";
+  position: absolute;
+  top: 4px;
+  bottom: 0;
+  left: calc(var(--sre-rail-x) - 0.5px);
+  width: 1px;
+  background: var(--separator-strong);
+}
+.sre-turn--selected .sre-turn__agent::before {
+  left: calc(var(--sre-rail-x) - 1.5px);
+  width: 3px;
+  border-radius: 2px;
+  background: var(--signal);
+}
+.sre-turn__agent::after {
+  content: "";
+  position: absolute;
+  top: 4px;
+  left: calc(var(--sre-rail-x) - 4.5px);
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  box-sizing: border-box;
+  border: 2px solid var(--signal);
+  background: var(--panel);
+}
+.sre-turn__who {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--label-1);
+}
+/* Owner change 2026-11-29 (HOTFIX: sre-user-message-surface): the user's message sits on a soft
+   surface, sized to its text (since 2026-11-30 flush with the thread's left edge, off the rail), so a question reads apart from
+   the agent's answer at a glance. It is a fill, not a colour: it darkens the panel in Paper and
+   lightens it in the dark theme, and `--label-1` on a fill over `--panel` is contrast family P2.
+   Owner change 2026-11-29 (HOTFIX: sre-case-question-surface): the case's copy of the selected
+   turn's question (the verdict header's, `--body-ink` over `--bg-window`, also P2) shares it. */
+.sre-turn__text,
+.sre-verdict__question {
+  align-self: flex-start;
+  max-width: 100%;
+  padding: var(--s-2) var(--s-3);
+  border-radius: var(--r-lg);
+  background: var(--fill-3);
+}
+.sre-turn__text {
+  color: var(--label-1);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.sre-turn__route {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+.sre-turn__foot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s-2) var(--s-3);
+  font-size: var(--text-footnote);
+  color: var(--label-2);
+}
+.sre-turn__time {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--label-3);
+}
+.sre-turn__work {
+  margin-left: auto;
+}
+.sre-turn__time ~ .sre-turn__work {
+  margin-left: 0;
+}
+.sre-turn__work[aria-pressed="true"] {
+  background: var(--accent-wash);
+  color: var(--accent-text);
+}
+.sre-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.sre-state svg,
+.sre-draft__label svg,
+.sre-general svg,
+.sre-dropped summary svg,
+.sre-card__head svg,
+.sre-composer__status > svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+
+/* The answer: verified segments as one paragraph flow, chips inline. */
+.sre-answer,
+.sre-draft__text {
+  margin: 0;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.sre-draft__text {
+  color: var(--label-2);
+}
+.sre-draft {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+}
+.sre-draft__label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-caption);
+  color: var(--label-3);
+}
+.sre-draft__label--partial {
+  color: var(--orange-text);
+}
+.sre-general {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 6px;
+  border-radius: var(--r-sm);
+  background: var(--code);
+  color: var(--label-2);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  vertical-align: middle;
+}
+
+/* A verified answer's safe Markdown subset (answerMarkdown.tsx; owner change 2026-11-29). Blocks stack; the text
+   inside them keeps the answer's line breaks (pre-wrap, inherited). A wide table scrolls inside the thread column. */
+.sre-md {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  min-width: 0;
+}
+.sre-md p,
+.sre-md ul,
+.sre-md ol {
+  margin: 0;
+}
+.sre-md ul,
+.sre-md ol {
+  padding-inline-start: 1.25em;
+}
+.sre-md li + li {
+  margin-top: 2px;
+}
+.sre-md__h {
+  font-weight: 600;
+}
+.sre-md code {
+  padding: 0 4px;
+  border-radius: var(--r-sm);
+  background: var(--code);
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+}
+.sre-md pre {
+  margin: 0;
+  padding: var(--s-2) var(--s-3);
+  border-radius: var(--r-md);
+  background: var(--code);
+  overflow-x: auto;
+  white-space: pre;
+}
+.sre-md pre code {
+  padding: 0;
+  background: none;
+}
+.sre-md hr {
+  width: 100%;
+  margin: 0;
+  border: 0;
+  border-top: 1px solid var(--separator);
+}
+.sre-md__table {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.sre-md table {
+  border-collapse: collapse;
+  font-size: var(--text-caption);
+  line-height: 1.45;
+  overflow-wrap: normal;
+}
+.sre-md th,
+.sre-md td {
+  padding: 4px 8px;
+  border: 1px solid var(--separator);
+  text-align: left;
+  vertical-align: top;
+}
+.sre-md th {
+  font-weight: 600;
+  border-bottom-color: var(--separator-strong);
+}
+.sre-md .sre-md__right {
+  text-align: right;
+}
+.sre-md .sre-md__center {
+  text-align: center;
+}
+
+/* ================= Citation chips ================= */
+.sre-cites {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  vertical-align: middle;
+}
+.sre-cite {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 6px;
+  border: 1px solid var(--separator-strong);
+  border-radius: var(--r-sm);
+  background: var(--signal-soft);
+  color: var(--signal);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: border-color var(--t-fast) var(--ease-out);
+}
+.sre-cite:hover {
+  border-color: var(--signal);
+}
+.sre-cite svg {
+  width: 12px;
+  height: 12px;
+}
+.sre-cite__kind {
+  color: var(--label-2);
+  font-weight: 400;
+}
+.sre-cite--dead {
+  background: var(--code);
+  color: var(--label-2);
+  text-decoration: line-through;
+  text-decoration-color: var(--label-4);
+}
+.sre-cite--dead:hover {
+  border-color: var(--separator-strong);
+}
+
+/* ================= Dropped claims ================= */
+.sre-dropped {
+  padding: var(--s-2) var(--s-3);
+  border-radius: var(--r-md);
+  background: var(--red-wash);
+  font-size: var(--text-footnote);
+}
+.sre-dropped summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  color: var(--red-text);
+}
+.sre-dropped ul {
+  margin: var(--s-2) 0 0;
+  padding-left: var(--s-5);
+}
+.sre-dropped__claim {
+  text-decoration: line-through;
+}
+
+/* ================= Investigation card (D11) and case file ================= */
+.sre-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  padding: var(--s-3);
+  border: 1px solid var(--separator-strong);
+  border-radius: var(--r-md);
+  background: var(--bg-window);
+}
+.sre-card__head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--label-1);
+}
+.sre-card__head svg {
+  color: var(--signal);
+}
+.sre-card__live,
+.sre-card__summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-1) var(--s-3);
+  font-size: var(--text-footnote);
+}
+.sre-card__counts {
+  color: var(--label-2);
+}
+.sre-card__verdict {
+  margin: 0;
+  flex-basis: 100%;
+  font-size: 13px;
+  color: var(--body-ink);
+}
+.sre-card__outcome {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--label-2);
+}
+.sre-casefile {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  font-size: 13px;
+  color: var(--body-ink);
+}
+.sre-casefile__head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+}
+.sre-casefile__head .btn {
+  margin-left: auto;
+}
+.sre-casefile__verdict {
+  margin: 0;
+  font-weight: 600;
+  color: var(--label-1);
+}
+.sre-casefile__leader {
+  margin: 0;
+  color: var(--label-2);
+}
+.sre-casefile__section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+}
+.sre-casefile__section ol,
+.sre-casefile__section ul {
+  margin: 0;
+  padding-left: var(--s-5);
+}
+.sre-casefile__section li {
+  line-height: 1.6;
+}
+.sre-casefile__chain {
+  position: relative;
+  list-style: none;
+}
+.sre-casefile__section .sre-casefile__chain {
+  padding-left: 18px;
+}
+.sre-casefile__chain::before {
+  content: "";
+  position: absolute;
+  top: 6px;
+  bottom: 6px;
+  left: 3px;
+  width: 1px;
+  background: var(--separator-strong);
+}
+.sre-casefile__chain li {
+  position: relative;
+}
+.sre-casefile__chain li::before {
+  content: "";
+  position: absolute;
+  top: 7px;
+  left: -18px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--signal);
+}
+.sre-casefile__time {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--label-2);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ================= Composer (§6.8; v0 thread composer and .sre-composer) ================= */
+.sre-composer {
+  position: sticky;
+  bottom: 0;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  margin: var(--s-3);
+  padding: var(--s-3);
+  border: 1px solid var(--separator-strong);
+  border-radius: var(--r-md);
+  background: var(--composer);
+  box-shadow: 0 2px 4px var(--shadow);
+  transition: outline-color var(--t-fast) var(--ease-out);
+}
+.sre-page__inner > .sre-composer {
+  position: static;
+  margin: 0;
+}
+.sre-composer:focus-within {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+.sre-composer__context {
+  display: flex;
+}
+.sre-composer__status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  font-size: var(--text-footnote);
+  color: var(--label-2);
+}
+.sre-composer__row {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--s-2);
+}
+.sre-composer__input {
+  height: auto;
+  min-height: 56px;
+  padding: var(--s-1) 0;
+  border: 0;
+  background: transparent;
+  resize: vertical;
+  font: inherit;
+  line-height: 1.5;
+}
+.sre-composer__input:focus-visible {
+  outline: none;
+}
+.sre-composer__error {
+  margin: 0;
+  color: var(--red-text);
+  font-size: var(--text-footnote);
+}
+
+/* ================= Context chip (v0's code chip; overrides screens.css .chip, D18) ================= */
+.chip.sre-context {
+  max-width: 100%;
+  height: 22px;
+  padding: 0 6px 0 8px;
+  border-radius: var(--r-sm);
+  background: var(--code);
+  color: var(--body-ink);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 400;
+  text-transform: none;
+  letter-spacing: 0;
+}
+.sre-context svg {
+  width: 13px;
+  height: 13px;
+  flex: none;
+}
+.sre-context__link {
+  color: var(--body-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sre-context__link:hover {
+  text-decoration: underline;
+}
+
+/* ================= The list (§6.9; v0's SRE-list starting point, D20) ================= */
+.sre-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--separator-strong);
+  border-radius: var(--r-lg);
+  background: var(--bg-window);
+  overflow: hidden;
+}
+.sre-list li + li {
+  border-top: 1px solid var(--separator);
+}
+.sre-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 130px 120px 130px;
+  align-items: center;
+  gap: var(--s-3);
+  padding: 12px var(--s-4);
+  color: var(--label-1);
+  transition: background var(--t-fast) var(--ease-out);
+}
+.sre-row:hover {
+  background: var(--panel);
+}
+.sre-row__title {
+  font-weight: 600;
+}
+.sre-row__time {
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+/* was @media (max-width: 900px) — L2-M3-W14 D13: the panel's recent rows follow the panel */
+@container sre-frame (max-width: 600px) {
+  .sre-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .sre-row__time {
+    display: none;
+  }
+}
+.sre-list__more {
+  align-self: center;
+}
+/* L2-M3-W14 D6: in Investigate's panel a row opens the chat in place, so it is a button. */
+button.sre-row {
+  width: 100%;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+button.sre-row:hover {
+  background: var(--panel);
+}
+button.sre-row:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+.sre-recent {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+.sre-recent__title {
+  margin: 0;
+  font-size: var(--text-footnote);
+  font-weight: 600;
+  color: var(--label-2);
+}
+
+/* ================= Investigate's side panel (L2-M3-W14, 🔶13; D1, D6) =================
+   The panel's own header: the container's name, then the provider chip and the actions. The
+   .side-panel box itself is components.css's. */
+.sre-sidepanel__head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: var(--toolbar-h);
+  padding: var(--s-2) var(--s-4);
+  background: var(--bg-toolbar);
+  border-bottom: 1px solid var(--separator-strong);
+}
+.sre-sidepanel__tile {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  border-radius: 7px;
+  color: var(--label-on-accent);
+  background: var(--accent);
+}
+.sre-sidepanel__tile svg {
+  width: 16px;
+  height: 16px;
+}
+.sre-sidepanel__name {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.sre-sidepanel__title {
+  margin: 0;
+  overflow: hidden;
+  font-size: var(--text-headline);
+  font-weight: 700;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.sre-sidepanel__sub {
+  margin: 0;
+  overflow: hidden;
+  font-size: var(--text-caption);
+  line-height: 1.2;
+  color: var(--label-2);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* ================= The reasoning map (Run) ================= */
+.sre-map {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+.sre-map .diagram {
+  overflow-x: auto;
+  padding: var(--s-2);
+  border: 1px solid var(--separator-strong);
+  border-radius: var(--r-md);
+  background: var(--bg-window);
+}
+.sre-map__note,
+.sre-map__status {
+  margin: 0;
+  font-size: var(--text-footnote);
+  color: var(--label-2);
+}
+.sre-map__strays ul,
+.sre-map__runs,
+.sre-map__calls {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+.sre-map__runs li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-1) var(--s-3);
+  font-size: var(--text-footnote);
+}
+.sre-map__run-state {
+  font-weight: 600;
+}
+.sre-map__failure {
+  margin: 0;
+  color: var(--red-text);
+}
+.sre-map__ended {
+  margin: 0;
+  color: var(--orange-text);
+}
+
+/* ================= The hypothesis board (Findings; v0's numbered rows) ================= */
+.sre-board,
+.sre-board__contributions {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+}
+.sre-board {
+  counter-reset: sre-board;
+  border-top: 1px solid var(--separator);
+}
+.sre-board__row {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  padding: var(--s-3) 0 var(--s-3) 28px;
+  border-bottom: 1px solid var(--separator);
+  counter-increment: sre-board;
+}
+.sre-board__row::before {
+  content: counter(sre-board);
+  position: absolute;
+  top: var(--s-3);
+  left: 0;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--label-2);
+}
+.sre-board__row--untestable {
+  background: repeating-linear-gradient(45deg, var(--fill-4) 0 6px, var(--fill-3) 6px 12px);
+}
+.sre-board__head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+}
+.sre-board__title {
+  font-weight: 600;
+  color: var(--label-1);
+}
+.sre-board__title--refuted {
+  text-decoration: line-through;
+  color: var(--label-2);
+}
+.sre-board__status,
+.sre-board__stance,
+.sre-board__disposition {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--text-footnote);
+  color: var(--label-2);
+}
+.sre-board__status svg,
+.sre-board__stance svg,
+.sre-board__disposition svg {
+  width: 13px;
+  height: 13px;
+  flex: none;
+}
+.sre-board__percent {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--label-1);
+  font-variant-numeric: tabular-nums;
+}
+.sre-board__why {
+  margin: 0;
+  font-size: var(--text-footnote);
+  color: var(--label-2);
+}
+.sre-board__weights {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s-3);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--label-2);
+}
+.sre-board__toggle {
+  align-self: flex-start;
+}
+.sre-board__contributions {
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+}
+.sre-board__contributions li {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border: 1px solid var(--separator-strong);
+  border-radius: var(--r-sm);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--body-ink);
+}
+.sre-board__stance[data-stance="supports"] {
+  color: var(--green-text);
+}
+.sre-board__stance[data-stance="refutes"] {
+  color: var(--red-text);
+}
+.sre-board__challenge {
+  padding: var(--s-1) var(--s-3);
+  border-left: 2px solid var(--separator-strong);
+  font-size: var(--text-footnote);
+  color: var(--label-1);
+  overflow-wrap: anywhere;
+}
+
+/* ================= The incident canvas's charts ================= */
+.sre-timeline {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+}
+.sre-timeline__chart {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+.sre-timeline__head,
+.sre-timeline__cardhead,
+.sre-timeline__legend {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  font-size: var(--text-footnote);
+  color: var(--label-2);
+}
+.sre-timeline__head svg,
+.sre-timeline__cardhead svg,
+.sre-timeline__kind svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.sre-timeline__head {
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+.sre-timeline__cardhead {
+  justify-content: space-between;
+}
+.sre-timeline__status {
+  margin: 0;
+}
+.sre-timeline__none {
+  padding: var(--s-4);
+  border-radius: var(--r-md);
+  background: repeating-linear-gradient(45deg, var(--fill-4) 0 6px, var(--fill-3) 6px 12px);
+  font-size: var(--text-footnote);
+  color: var(--label-2);
+}
+.sre-timeline__swatch {
+  display: inline-block;
+  width: 14px;
+  height: 10px;
+  margin-right: 4px;
+  border-radius: 2px;
+  vertical-align: middle;
+}
+.sre-timeline__swatch--looked {
+  background: var(--accent-wash-strong);
+}
+.sre-timeline__swatch--missing {
+  background: repeating-linear-gradient(45deg, var(--hatch) 0 1.5px, transparent 1.5px 4px);
+}
+.sre-timeline__markers,
+.sre-timeline__gaps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+  font-size: var(--text-footnote);
+}
+.sre-timeline__kind {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.sre-timeline__excerpt {
+  color: var(--label-2);
+  overflow-wrap: anywhere;
+}
+
+/* ================= The tool ledger and gauges (Run; v0 run log) ================= */
+.sre-ledger {
+  display: grid;
+  gap: var(--s-4);
+}
+@container sre-case (min-width: 480px) {
+  .sre-ledger {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .sre-ledger__counts,
+  .sre-ledger__scroll,
+  .sre-ledger > .t-secondary {
+    grid-column: 1 / -1;
+  }
+}
+.sre-ledger__counts {
+  margin: 0;
+  font-size: var(--text-footnote);
+  color: var(--label-2);
+}
+.sre-ledger__scroll {
+  overflow-x: auto;
+}
+.sre-ledger__calls {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--body-ink);
+}
+.sre-ledger__calls th,
+.sre-ledger__calls td {
+  padding: 6px;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--separator);
+}
+.sre-ledger__calls th {
+  color: var(--label-2);
+  font-weight: 500;
+}
+.sre-ledger__calls td .badge {
+  margin-left: 4px;
+}
+.sre-ledger__calls tr[data-status="ok"] .sre-ledger__status {
+  color: var(--green-text);
+}
+.sre-ledger__calls tr[data-status="busy"] .sre-ledger__status,
+.sre-ledger__calls tr[data-status="no_result"] .sre-ledger__status {
+  color: var(--orange-text);
+}
+.sre-ledger__calls tr[data-status="error"] .sre-ledger__status {
+  color: var(--red-text);
+}
+.sre-ledger__calls tr[data-status="running"] .sre-ledger__status {
+  color: var(--signal);
+}
+.sre-ledger__gauges {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+.sre-gauge {
+  display: grid;
+  grid-template-columns: 90px minmax(0, 1fr);
+  align-items: center;
+  gap: 2px var(--s-3);
+  font-size: var(--text-footnote);
+}
+.sre-gauge__name {
+  color: var(--label-2);
+}
+.sre-gauge__value {
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+.sre-gauge .meter {
+  grid-column: 1 / -1;
+}
+
+/* ================= The provider chip (L2-M3-W06 D7, D13; v0 .provider-chip) =================
+   In both SRE toolbars, never the case view. It may shrink in a narrow toolbar: the words truncate.
+   The ChatGPT mark is only on Continue with ChatGPT (L2-M4-W17 D8), inline and one colour
+   (--chatgpt-mark: pure black in light, pure white in dark, the colours of OpenAI's approved files;
+   L2-M4-W18 D1), never tinted. */
+.sre-provider {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-width: 0;
+}
+.sre-provider .badge {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+}
+.sre-provider__label,
+.sre-provider__state {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sre-mark {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  color: var(--chatgpt-mark);
+}
+/* L2-M4-W17 D9: OpenAI's notice beside the plan's chip; a caption line, never truncated. */
+.sre-plan-notice {
+  margin: 0;
+  color: var(--label-2);
+  font-size: var(--text-caption);
+  overflow-wrap: anywhere;
+}
+.sre-provider-note code {
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}

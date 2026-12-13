@@ -1,0 +1,105 @@
+# frondro CI: the Go build, lint and tests; every standing gate (make gates); and a secret scan of the history.
+# The token is read-only. Actions are pinned to commit SHAs; Dependabot updates the SHA and the version comment.
+# Toolchain versions must equal the repository's own pins (Dockerfiles, Makefile, pyproject.toml); a test checks it.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GO_VERSION: "1.27.0"
+  NODE_VERSION: "24.15.0"
+  PNPM_VERSION: "12.3.4"
+  UV_VERSION: "0.10.8"
+  GOLANGCI_LINT_VERSION: "v2.13.2"
+  BUF_VERSION: "v1.73.0"
+  GITLEAKS_VERSION: "8.30.1"
+  GITLEAKS_TARBALL_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+
+jobs:
+  go:
+    name: Go build, lint and test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: go.sum
+      - name: Install make if the runner image lacks it
+        run: command -v make >/dev/null || { sudo apt-get update && sudo apt-get install -y --no-install-recommends make; }
+      - name: Install golangci-lint and buf
+        run: |
+          go install "github.com/golangci/golangci-lint/v2/cmd/golangci-lint@${GOLANGCI_LINT_VERSION}"
+          go install "github.com/bufbuild/buf/cmd/buf@${BUF_VERSION}"
+      - name: Download Go modules
+        run: go mod download
+      - run: make build
+      - run: make lint LINT_REQUIRE_GOLANGCI=1 LINT_REQUIRE_BUF=1
+      - run: make test
+        env:
+          GOFLAGS: -timeout=30m
+
+  gates:
+    name: Standing gates (proto-check, web lint, typecheck and tests, sre-agent tests, scanners)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: go.sum
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: ${{ env.PNPM_VERSION }}
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+      - name: Install make if the runner image lacks it
+        run: command -v make >/dev/null || { sudo apt-get update && sudo apt-get install -y --no-install-recommends make; }
+      - name: Install golangci-lint and buf
+        run: |
+          go install "github.com/golangci/golangci-lint/v2/cmd/golangci-lint@${GOLANGCI_LINT_VERSION}"
+          go install "github.com/bufbuild/buf/cmd/buf@${BUF_VERSION}"
+      - name: Download Go modules
+        run: go mod download
+      - run: make web-deps
+      - run: make python-deps
+      - run: make gates
+
+  secrets:
+    name: Secret scan (gitleaks)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install gitleaks
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/gitleaks.tar.gz" "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_TARBALL_SHA256}  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/bin"
+          tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP/bin" gitleaks
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - run: gitleaks git --no-banner --redact --verbose .

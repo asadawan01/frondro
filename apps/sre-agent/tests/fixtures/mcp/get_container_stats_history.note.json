@@ -1,0 +1,11 @@
+{
+  "source": "statsHistoryOut's note form (statshistory.go:77-79, historyTrailNote); docs/mcp.md:368-370 (D-234)",
+  "result": {
+    "hostId": "host_01",
+    "containerId": "14c2529eb4498c5d1ffd6915d05bf58a91bdda796af59f41d480d11c099d0479",
+    "containerName": "api",
+    "stepSeconds": 2,
+    "note": "history trails real time by about 30 seconds, so this range has no settled point yet; for the current values use get_container_stats",
+    "unsearched": []
+  }
+}

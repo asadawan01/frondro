@@ -1,0 +1,13 @@
+{
+  "_comment": "L1-M2-I08 (L1 🔶6: shared streams, a per-host budget, per-subject caps). These limits are bounded but not load-validated (L1_SCOPE.md §4, §6.2): do not infer backend-outage tolerance from them. max_bytes is a per-host budget × the hosts the deployment is sized for (dev stack: 64 MiB × 2; the formula is in .env.example). max_msgs_per_subject caps what is kept per subject: per host for events, per container for status, so a noisy subject's window is min(max_age, cap ÷ its rate). Applied idempotently by `make up` (scripts/provision-streams; create or update, never delete-and-recreate). Override with OBS_EVENTS_MAX_AGE / OBS_EVENTS_MAX_BYTES / OBS_EVENTS_MAX_MSGS_PER_SUBJECT; byte units are binary (1GB = 1024^3 bytes). subjects must equal packages/subjects TelemetryEventsAll + TelemetryStreamStatusAll.",
+  "name": "OBS_EVENTS",
+  "subjects": ["obs.telemetry.events.>", "obs.telemetry.stream_status.>"],
+  "storage": "file",
+  "retention": "limits",
+  "discard": "old",
+  "max_age": "1h",
+  "max_bytes": "128MB",
+  "max_msgs_per_subject": 10000,
+  "duplicate_window": "2m",
+  "num_replicas": 1
+}

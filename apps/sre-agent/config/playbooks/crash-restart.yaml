@@ -1,0 +1,12 @@
+# yaml-language-server: $schema=../../schemas/playbook.schema.json
+# A playbook (spec L2-M3-S06 §6.3, D9-D11; provisional, D29): picked by keyword hits.
+apiVersion: sre.investigator/v1
+kind: Playbook
+metadata:
+  name: crash-restart
+symptom: crash-restart
+keywords: [crash, crashed, crashes, crashing, restart, restarted, restarts,
+           restarting, exited, exit, killed, died, dead, down]
+seed: [crash-loop, oom-kill, redeploy-regression, config-change]
+baselines: [24h, 7d]
+added: {limit: 2, weight: 0.4}

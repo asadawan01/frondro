@@ -1,0 +1,6 @@
+# Build-context filter for apps/web/Dockerfile (MVP-M4-W12 D8); the context is apps/web alone.
+# next build loads .env* from this directory and inlines browser-exposed values: never in the context.
+**/.env*
+node_modules
+.next
+tsconfig.tsbuildinfo

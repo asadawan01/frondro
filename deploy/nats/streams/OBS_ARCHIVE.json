@@ -1,0 +1,14 @@
+{
+  "_comment": "L1-M8-I11 (L1 🔶22 1a, 3a; invariant 5 amended). The archive's transit buffer, shared by every host. discard new: a full stream refuses the publish and the collector pauses (Docker's log file is the buffer); only max_age removes anything, and the archiver detects it. The per-subject cap, with discard_new_per_subject, refuses instead of trimming (spec D4). Override with OBS_ARCHIVE_MAX_AGE / _MAX_BYTES / _MAX_MSGS_PER_SUBJECT; binary byte units. subjects must equal packages/subjects ArchiveLogsAll.",
+  "name": "OBS_ARCHIVE",
+  "subjects": ["obs.archive.logs.>"],
+  "storage": "file",
+  "retention": "limits",
+  "discard": "new",
+  "discard_new_per_subject": true,
+  "max_age": "168h",
+  "max_bytes": "1GB",
+  "max_msgs_per_subject": 10000000,
+  "duplicate_window": "2m",
+  "num_replicas": 1
+}

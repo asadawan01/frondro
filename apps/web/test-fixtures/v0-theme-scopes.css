@@ -1,0 +1,102 @@
+:root {
+  color-scheme: light;
+  /* "Paper" — warm off-white instrument panel */
+  --window: #e9e7e1;
+  --surface: #fbfaf7;
+  --sidebar: #f1efea;
+  --canvas: #fbfaf7;
+  --panel: #f4f2ed;
+  --composer: #ffffff;
+  --edge: #d9d5cb;
+  --dim-edge: #e7e4dc;
+  --ink: #1b1a17;
+  --body-ink: #3b3933;
+  --muted: #6b675d;
+  --accent: #a85a06;
+  --accent-fill: #1b1a17;
+  --accent-ink: #fbfaf7;
+  --accent-soft: #f6e6cf;
+  --signal: #c26a0a;
+  --signal-soft: #f6e6cf;
+  --complete: #2f6b45;
+  --complete-soft: #e1eee4;
+  --warning: #9a4a12;
+  --warning-soft: #f8e7d6;
+  --code: #efede7;
+  --shadow: #2a221414;
+  --grid: #e5e2da;
+  --hatch: #c9c4b7;
+
+  --danger: #b03a2e;
+  --danger-soft: #f7e0dc;
+  --info: #3b5f86;
+  --level-error: #b03a2e;
+  --level-warn: #9a4a12;
+  --level-info: #3b5f86;
+  --level-debug: #6b675d;
+  --level-trace: #8a857a;
+  --series-cpu: #3b5f86;
+  --series-cpu-max: #b7c6d8;
+  --series-memory: #c26a0a;
+  --series-memory-max: #ecc99a;
+  --series-rx: #2f6b45;
+  --series-rx-max: #a9c9b3;
+  --series-tx: #8a4a8f;
+  --series-tx-max: #d6bdd8;
+  --scrim: #1b1a1747;
+
+  --font-ui: var(--font-plex-sans), 'Segoe UI', system-ui, sans-serif;
+  --mono: var(--font-plex-mono), ui-monospace, Consolas, monospace;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --t-fast: 120ms;
+  --t-mid: 220ms;
+  --t-slow: 360ms;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  /* "Graphite" — warm near-black with an amber signal */
+  --window: #0d0d0c;
+  --surface: #151513;
+  --sidebar: #111110;
+  --canvas: #151513;
+  --panel: #1b1a18;
+  --composer: #1d1c1a;
+  --edge: #2b2a26;
+  --dim-edge: #222120;
+  --ink: #edebe5;
+  --body-ink: #c8c5bc;
+  --muted: #8f8b81;
+  --accent: #eaa54c;
+  --accent-fill: #edebe5;
+  --accent-ink: #151513;
+  --accent-soft: #3a2a14;
+  --signal: #eaa54c;
+  --signal-soft: #33250f;
+  --complete: #86c79c;
+  --complete-soft: #1a2a1f;
+  --warning: #f08c52;
+  --warning-soft: #36200f;
+  --code: #0f0f0e;
+  --shadow: #00000066;
+  --grid: #23221f;
+  --hatch: #3d3b36;
+
+  --danger: #f2705f;
+  --danger-soft: #3a1914;
+  --info: #95b4d6;
+  --level-error: #f2705f;
+  --level-warn: #f08c52;
+  --level-info: #95b4d6;
+  --level-debug: #8f8b81;
+  --level-trace: #6f6c64;
+  --series-cpu: #95b4d6;
+  --series-cpu-max: #3a4a5c;
+  --series-memory: #eaa54c;
+  --series-memory-max: #5a4122;
+  --series-rx: #86c79c;
+  --series-rx-max: #2f4a37;
+  --series-tx: #c9a0d0;
+  --series-tx-max: #4e3a52;
+  --scrim: #000000a6;
+}

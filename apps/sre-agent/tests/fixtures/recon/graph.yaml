@@ -1,0 +1,30 @@
+# The recon fixture (spec L2-M3-S05 D28): the conversation shape the checks require, around an investigation
+# subgraph of exactly S05's three nodes. Tests run the compiled `investigate` subgraph directly.
+apiVersion: sre.investigator/v1
+kind: Graph
+metadata: {name: recon-fixture}
+state: stub.conversation
+entry: route
+nodes:
+  - {id: route, uses: stub.choose}
+  - {id: answer, uses: stub.noop}
+  - {id: lookup, uses: stub.noop}
+  - {id: investigate, graph: investigation}
+edges:
+  - [answer, END]
+  - [lookup, END]
+  - [investigate, END]
+routes:
+  route: {router: stub.turn, outcomes: {answer: answer, lookup: lookup, investigate: investigate}}
+subgraphs:
+  investigation:
+    state: investigation.v1
+    entry: frame
+    nodes:
+      - {id: frame, uses: stub.record}
+      - {id: gather, uses: recon.evidence_pack, send: {over: recon_plan, to: fetch}}
+      - {id: fetch, uses: recon.fetch}
+      - {id: signals, uses: signals.detect}
+    edges:
+      - [frame, gather]
+      - [fetch, signals, END]

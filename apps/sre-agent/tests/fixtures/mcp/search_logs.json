@@ -1,0 +1,64 @@
+{
+  "source": "searchLogsOut, containerMatches (archivetools.go:99-110; archive.go:81-88); docs/mcp.md:299",
+  "result": {
+    "containers": [
+      {
+        "hostId": "host_01",
+        "containerId": "14c2529eb4498c5d1ffd6915d05bf58a91bdda796af59f41d480d11c099d0479",
+        "name": "api",
+        "image": "api:1.2",
+        "composeProject": "shop",
+        "composeService": "api",
+        "firstArchivedAt": "2026-11-20T08:00:00.000000000Z",
+        "lastArchivedAt": "2026-11-26T10:00:00.000000000Z",
+        "removedAt": null,
+        "matches": [
+          {
+            "timestamp": "2026-11-26T09:59:57.600000006Z",
+            "stream": "stderr",
+            "message": "ERROR payment gateway timeout after 5000ms",
+            "cursor": "eyJoIjoiaG9zdF8wMSIsInMiOjE3NjQxNTExOTV9"
+          },
+          {
+            "timestamp": "2026-11-26T09:59:59.900000009Z",
+            "stream": "stderr",
+            "message": "ERROR payment gateway timeout after 5000ms",
+            "cursor": "eyJoIjoiaG9zdF8wMSIsInMiOjE3NjQxNTExOTh9"
+          }
+        ],
+        "omitted": 0,
+        "olderCursor": "eyJoIjoiaG9zdF8wMSIsInMiOjE3NjQxNTExOTV9"
+      },
+      {
+        "hostId": "host_01",
+        "containerId": "87eba76e7f3164534045ba922e7770fb58bbd14ad732bbf5ba6f11cc56989e6e",
+        "name": "worker",
+        "image": "worker:1.2",
+        "composeProject": "shop",
+        "composeService": "worker",
+        "firstArchivedAt": "2026-11-20T08:00:00.000000000Z",
+        "lastArchivedAt": "2026-11-26T10:00:00.000000000Z",
+        "removedAt": null,
+        "matches": [
+          {
+            "timestamp": "2026-11-26T09:58:00.000000001Z",
+            "stream": "stderr",
+            "message": "ERROR job 41 failed: payment gateway timeout",
+            "cursor": "eyJoIjoiaG9zdF8wMSIsInMiOjE3NjQxNTEwMDB9"
+          }
+        ],
+        "omitted": 0,
+        "olderCursor": "eyJoIjoiaG9zdF8wMSIsInMiOjE3NjQxNTEwMDB9"
+      }
+    ],
+    "containersSearched": 5,
+    "containersNotSearched": 3,
+    "unsearched": [
+      {
+        "hostId": "host_02",
+        "status": "offline",
+        "error": "host_unavailable"
+      }
+    ]
+  }
+}

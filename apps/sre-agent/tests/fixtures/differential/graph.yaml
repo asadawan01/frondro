@@ -1,0 +1,45 @@
+# The differential fixture (spec L2-M3-S06 §6.17, D27): the conversation shape the checks require, around an
+# investigation body that runs S05's and S06's real nodes and ends at a stub `verify`, whose stub router may loop back
+# to plan_tests once. Tests run the compiled `investigate` subgraph directly.
+apiVersion: sre.investigator/v1
+kind: Graph
+metadata: {name: differential-fixture}
+state: stub.conversation
+entry: route
+nodes:
+  - {id: route, uses: stub.choose}
+  - {id: answer, uses: stub.noop}
+  - {id: lookup, uses: stub.noop}
+  - {id: investigate, graph: investigation}
+edges:
+  - [answer, END]
+  - [lookup, END]
+  - [investigate, END]
+routes:
+  route: {router: stub.turn, outcomes: {answer: answer, lookup: lookup, investigate: investigate}}
+subgraphs:
+  investigation:
+    state: investigation.v1
+    entry: frame
+    nodes:
+      - {id: frame, uses: intake.frame}
+      - {id: gather, uses: recon.evidence_pack, send: {over: recon_plan, to: fetch}}
+      - {id: fetch, uses: recon.fetch}
+      - {id: signals, uses: signals.detect}
+      - {id: differential, uses: llm.hypothesize, model: reasoner, prompt: differential.j2}
+      - {id: plan_tests, uses: tests.rank_by_split}
+      - {id: analysts, uses: analysts.dispatch, send: {over: planned_tests, to: analyst}}
+      - {id: analyst, uses: analysts.run}
+      - {id: beliefs, uses: beliefs.update}
+      - {id: verify, uses: stub.record}
+    edges:
+      - [frame, gather]
+      - [fetch, signals, differential, plan_tests]
+      - [analyst, beliefs, verify]
+    routes:
+      plan_tests: {router: tests.after_plan, outcomes: {run: analysts, skip: beliefs}}
+      verify:
+        router: stub.after_verify
+        outcomes: {done: END, again: plan_tests, give_up: END}
+        max_loops: 1
+        on_max_loops: give_up

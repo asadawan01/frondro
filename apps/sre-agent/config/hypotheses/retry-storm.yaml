@@ -1,0 +1,14 @@
+# yaml-language-server: $schema=../../schemas/hypothesis.schema.json
+# A failure mode (spec L2-M3-S06 §6.2; provisional, D29): clients retrying failed calls.
+apiVersion: sre.investigator/v1
+kind: Hypothesis
+metadata:
+  name: retry-storm
+  title: "A retry storm amplifying failures"
+applies_to: [error-burst, cpu-spike]
+predicts: [logs.error_burst, correlation.errors_cpu, cpu.rise]
+tests:
+  - {use: logs.retries, cost: 2}
+weights: {strong: 2.0, moderate: 1.0, weak: 0.4}
+strengths: {cpu.rise: weak, logs.retries: strong}
+blind_spots: [traffic.request_rate]

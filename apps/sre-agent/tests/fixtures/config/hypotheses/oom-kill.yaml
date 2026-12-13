@@ -1,0 +1,12 @@
+# The test fixture (spec L2-M3-S01 §10).
+apiVersion: sre.investigator/v1
+kind: Hypothesis
+metadata:
+  name: oom-kill
+  title: The kernel killed the container for memory
+applies_to: [memory-spike]
+predicts: [stub.signal_a]
+refuted_by: [stub.signal_b]
+tests: [{use: stub.check_a, cost: 1}]
+weights: {strong: 2.0, moderate: 1.0, weak: 0.4}
+blind_spots: [stub.kernel_log]

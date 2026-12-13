@@ -1,0 +1,19 @@
+# Agent image (MVP-M1-A01). The build context is the repository root, where the one Go module lives:
+#   docker build -f apps/agent/Dockerfile .
+# Minimal and shell-less (ARCHITECTURE.md §36). No EXPOSE and no HEALTHCHECK: the agent has no
+# inbound port, and its liveness is its NATS heartbeat (MVP_SCOPE.md §3.7, §6.1).
+
+FROM golang:1.27.0-alpine AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY apps/agent apps/agent
+COPY packages packages
+ARG AGENT_VERSION=dev
+RUN CGO_ENABLED=0 GOTOOLCHAIN=local go build -trimpath -ldflags "-s -w -X main.version=${AGENT_VERSION}" \
+    -o /out/agent ./apps/agent/cmd/agent
+
+# Pinned by digest; refreshing it is a deliberate edit (spec MVP-M1-A01 R12).
+FROM gcr.io/distroless/static-debian13:nonroot@sha256:e2e927ec666bae08560abb3c55d0659eceabb657f56b6782ab500a9fc7f555e3
+COPY --from=build /out/agent /agent
+ENTRYPOINT ["/agent"]

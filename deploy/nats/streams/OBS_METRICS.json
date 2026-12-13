@@ -1,0 +1,13 @@
+{
+  "_comment": "L2-M1-P01 (L1 🔶23 = L2 🔶8; invariant 5 as amended). The durable metrics stream, shared by every host: one ContainerMetricsBatch per host per flush on obs.metrics.stats.<host_id>, read only by the metrics-writer's durable. discard old: a sample has no replayable upstream, so when the stream is full by max_bytes, or a batch outlives max_age, the oldest gives way and the loss is counted (L2_SCOPE.md §3.2.3; L2-M1-B02). The per-subject cap is per host: 43200 is 12 h at one batch a second, the fastest legal flush, so a conforming agent never reaches it before max_age and a runaway publisher trims only its own oldest batches (spec L2-M1-P01 D5; invariant 9). Override with OBS_METRICS_MAX_AGE / _MAX_BYTES / _MAX_MSGS_PER_SUBJECT; binary byte units. subjects must equal packages/subjects MetricsStatsAll.",
+  "name": "OBS_METRICS",
+  "subjects": ["obs.metrics.stats.>"],
+  "storage": "file",
+  "retention": "limits",
+  "discard": "old",
+  "max_age": "12h",
+  "max_bytes": "256MB",
+  "max_msgs_per_subject": 43200,
+  "duplicate_window": "2m",
+  "num_replicas": 1
+}

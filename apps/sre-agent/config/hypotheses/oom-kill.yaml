@@ -1,0 +1,15 @@
+# yaml-language-server: $schema=../../schemas/hypothesis.schema.json
+# A failure mode (spec L2-M3-S06 §6.2; provisional, D29): near_limit tells it from a leak (D7).
+apiVersion: sre.investigator/v1
+kind: Hypothesis
+metadata:
+  name: oom-kill
+  title: "Killed at its memory limit"
+applies_to: [memory-spike, crash-restart]
+predicts: [memory.near_limit, lifecycle.killed, memory.rise]
+tests:
+  - {use: lifecycle.oom_events, cost: 1}
+  - {use: logs.oom_messages, cost: 2}
+weights: {strong: 2.0, moderate: 1.0, weak: 0.4}
+strengths: {memory.near_limit: strong, memory.rise: weak, logs.oom_messages: strong}
+blind_spots: [lifecycle.oom_event]

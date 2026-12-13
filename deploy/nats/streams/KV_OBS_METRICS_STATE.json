@@ -1,0 +1,16 @@
+{
+  "_comment": "L2-M1-P01 (L1 🔶23 = L2 🔶8). KV bucket OBS_METRICS_STATE in nats.go's bucket shape, provisioned like every stream, never by CreateKeyValue (L1-M8-I11 D6). One MetricsState document per host, key = host_id, history 1, at most 4096 containers (under 512 KiB). Written only by the metrics-writer; read by it and by the backend through the exact bucket-wide direct get. discard new: a full bucket refuses a write rather than evict another host's document. max_age ~100 y matches the rollup tier's retention, because removal times drive its cleanup (spec L2-M1-P01 D6). Override with KV_OBS_METRICS_STATE_MAX_AGE / _MAX_BYTES / _MAX_MSGS_PER_SUBJECT. subjects must equal packages/subjects MetricsStateAll.",
+  "name": "KV_OBS_METRICS_STATE",
+  "subjects": ["$KV.OBS_METRICS_STATE.>"],
+  "storage": "file",
+  "retention": "limits",
+  "discard": "new",
+  "allow_direct": true,
+  "allow_rollup_hdrs": true,
+  "deny_delete": true,
+  "max_age": "876000h",
+  "max_bytes": "16MB",
+  "max_msgs_per_subject": 1,
+  "duplicate_window": "2m",
+  "num_replicas": 1
+}

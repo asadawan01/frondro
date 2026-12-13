@@ -1,0 +1,33 @@
+{
+  "source": "logsOut + archiveFields (logtools.go:52-62; archive.go:370-380); docs/mcp.md:337-341",
+  "result": {
+    "hostId": "host_01",
+    "containerId": "14c2529eb4498c5d1ffd6915d05bf58a91bdda796af59f41d480d11c099d0479",
+    "containerName": "api",
+    "lines": [
+      {
+        "timestamp": "2026-11-26T09:59:57.600000006Z",
+        "stream": "stderr",
+        "message": "ERROR payment gateway timeout after 5000ms"
+      },
+      {
+        "timestamp": "2026-11-26T09:59:58.700000007Z",
+        "stream": "stdout",
+        "message": "GET /health 200 in 0.9ms"
+      },
+      {
+        "timestamp": "2026-11-26T10:00:00.123456789Z",
+        "stream": "stderr",
+        "message": "newest line: worker 3 finished job 42"
+      }
+    ],
+    "omitted": 0,
+    "scanned": 3,
+    "truncated": false,
+    "unsearched": [],
+    "source": "tail",
+    "archive": "unavailable",
+    "olderCursor": null,
+    "newerCursor": null
+  }
+}

@@ -1,0 +1,527 @@
+syntax = "proto3";
+
+package observability.sre.v1;
+
+// The SRE agent contract (L2_SCOPE.md §3.2.4; ARCHITECTURE.md §37 :2453 and §54 #4, as ruled by
+// L2 decision 9; conversations and turns, L2 decision 10). The one package under proto/ allowed a
+// gRPC service: between web and sre-agent only, never between agents and the backend, and never on
+// NATS. Generated for Python and TypeScript only; no go_package, so no Go code exists for it.
+// Every field below is permanent once committed; change additively (spec L2-M3-P02 D7).
+
+// InvestigatorService is the agent's surface to the web application (ARCHITECTURE.md §4.7).
+//
+// Every call carries the shared secret as the gRPC metadata entry `authorization: Bearer <secret>`
+// (L2_SCOPE.md §3.6). Refusals are gRPC status codes, never an in-payload code:
+//   UNAUTHENTICATED     the secret is missing or wrong (every call)
+//   INVALID_ARGUMENT    an empty or oversized text; a context without both a container and a range
+//   NOT_FOUND           an unknown conversation_id or turn_id; Attach when the conversation is deleted
+//   FAILED_PRECONDITION SendMessage while the conversation has an open (running or paused) turn;
+//                       CancelTurn on a finished turn; ResumeTurn on a turn that is not paused;
+//                       DeleteConversation while a turn is running
+//   RESOURCE_EXHAUSTED  SendMessage or ResumeTurn while the agent runs its maximum of turns; an
+//                       Attach subscriber that fell behind its bounded buffer (re-attach from seq+1)
+//   OUT_OF_RANGE        Attach with from_seq beyond the conversation's last seq + 1
+// A status message is for people; it never carries the secret.
+service InvestigatorService {
+  // CreateConversation starts an empty conversation, tied to a container and range or free.
+  rpc CreateConversation(CreateConversationRequest) returns (CreateConversationResponse);
+  // SendMessage starts a turn and streams that turn's events, from TurnStarted to its
+  // TurnFinished or Paused event. Closing the stream detaches; it never cancels the turn.
+  rpc SendMessage(SendMessageRequest) returns (stream SendMessageResponse);
+  // Attach replays the conversation's events from from_seq, then follows live, with no gap and
+  // no duplicate. It does not end on its own while the conversation exists.
+  rpc Attach(AttachRequest) returns (stream AttachResponse);
+  // CancelTurn ends a running or paused turn as TURN_STATE_CANCELLED.
+  rpc CancelTurn(CancelTurnRequest) returns (CancelTurnResponse);
+  // ResumeTurn continues a paused turn from its last checkpoint; its events arrive through Attach.
+  rpc ResumeTurn(ResumeTurnRequest) returns (ResumeTurnResponse);
+  // GetConversation returns one conversation and its turns.
+  rpc GetConversation(GetConversationRequest) returns (GetConversationResponse);
+  // ListConversations pages through every conversation, most recently updated first. They are
+  // shared: there is no per-user filter (L2 decision 9).
+  rpc ListConversations(ListConversationsRequest) returns (ListConversationsResponse);
+  // DeleteConversation removes a conversation, its turns and its events.
+  rpc DeleteConversation(DeleteConversationRequest) returns (DeleteConversationResponse);
+  // GetGraph returns the reasoning map: the configured graph laid out from its UI hints.
+  rpc GetGraph(GetGraphRequest) returns (GetGraphResponse);
+  // GetProviderStatus returns the model provider's state.
+  rpc GetProviderStatus(GetProviderStatusRequest) returns (GetProviderStatusResponse);
+}
+
+message CreateConversationRequest {
+  ConversationContext context = 1; // absent: a free conversation
+}
+
+message CreateConversationResponse {
+  Conversation conversation = 1;
+}
+
+message SendMessageRequest {
+  string conversation_id = 1;
+  string text = 2; // the user's message; non-empty, within the agent's configured bound
+}
+
+message SendMessageResponse {
+  ConversationEvent event = 1;
+}
+
+message AttachRequest {
+  string conversation_id = 1;
+  uint64 from_seq = 2; // the first seq to deliver; 0 and 1 both mean from the start
+}
+
+message AttachResponse {
+  ConversationEvent event = 1;
+}
+
+message CancelTurnRequest {
+  string conversation_id = 1;
+  string turn_id = 2;
+}
+
+message CancelTurnResponse {
+  Turn turn = 1;
+}
+
+message ResumeTurnRequest {
+  string conversation_id = 1;
+  string turn_id = 2;
+}
+
+message ResumeTurnResponse {
+  Turn turn = 1;
+}
+
+message GetConversationRequest {
+  string conversation_id = 1;
+}
+
+message GetConversationResponse {
+  Conversation conversation = 1;
+  repeated Turn turns = 2; // in turn order
+}
+
+message ListConversationsRequest {
+  uint32 page_size = 1; // 0: the agent's default; the agent caps it
+  string page_token = 2; // empty: the first page
+}
+
+message ListConversationsResponse {
+  repeated Conversation conversations = 1;
+  string next_page_token = 2; // empty: the last page
+}
+
+message DeleteConversationRequest {
+  string conversation_id = 1;
+}
+
+message DeleteConversationResponse {}
+
+message GetGraphRequest {}
+
+message GetGraphResponse {
+  Graph graph = 1;
+}
+
+message GetProviderStatusRequest {}
+
+message GetProviderStatusResponse {
+  ProviderStatus status = 1;
+}
+
+// ContainerRef names one container (L2_DESIGN.md §6.4 identity fields).
+message ContainerRef {
+  string host_id = 1;
+  string container_id = 2;
+}
+
+// TimeRange is an absolute window; the web resolves a relative range before it sends one.
+message TimeRange {
+  int64 start_unix_nano = 1;
+  int64 end_unix_nano = 2;
+}
+
+// ConversationContext ties a conversation to a container and a range (the Investigate button).
+message ConversationContext {
+  ContainerRef container = 1;
+  TimeRange range = 2;
+}
+
+message Conversation {
+  string conversation_id = 1; // opaque, assigned by the agent
+  string title = 2; // derived by the agent from the first message; empty before it
+  ConversationContext context = 3; // absent: free
+  int64 created_unix_nano = 4;
+  int64 updated_unix_nano = 5; // the newest event's time
+  uint64 last_seq = 6; // the newest event's seq; 0 before the first
+  TurnState open_turn_state = 7; // TURN_STATE_RUNNING or TURN_STATE_PAUSED; UNSPECIFIED when none is open
+}
+
+// TurnState is a turn's lifecycle. A consumer treats a number it does not recognise as finished.
+enum TurnState {
+  TURN_STATE_UNSPECIFIED = 0;
+  TURN_STATE_RUNNING = 1;
+  TURN_STATE_PAUSED = 2; // a plan pause or an interruption; ResumeTurn continues it
+  TURN_STATE_COMPLETED = 3; // answered
+  TURN_STATE_OVER_BUDGET = 4; // answered with what it had at a budget limit, and said so
+  TURN_STATE_CANCELLED = 5;
+  TURN_STATE_FAILED = 6;
+}
+
+message Turn {
+  string turn_id = 1; // opaque, assigned by the agent
+  uint32 number = 2; // 1 for the conversation's first turn
+  TurnState state = 3;
+  Route route = 4; // ROUTE_UNSPECIFIED until RouteChosen
+  uint64 first_seq = 5; // the seq of its TurnStarted
+  int64 started_unix_nano = 6;
+  int64 finished_unix_nano = 7; // 0 while open
+}
+
+// Route is the turn router's choice (L2_SCOPE.md §3.8). A consumer treats a number it does not
+// recognise as an unlabelled route.
+enum Route {
+  ROUTE_UNSPECIFIED = 0;
+  ROUTE_ANSWER = 1; // from what the conversation holds, no tool call
+  ROUTE_LOOKUP = 2; // a bounded tool-calling loop, then an answer
+  ROUTE_INVESTIGATE = 3; // the differential investigation, ending in a case file
+}
+
+// ConversationEvent is one entry of a conversation's append-only event log. Events are appended
+// before they are sent, so a live stream and a replay are the same sequence (L2_SCOPE.md §3.8).
+message ConversationEvent {
+  uint64 seq = 1; // per conversation: 1 for the first event, then +1 each, never reused
+  int64 time_unix_nano = 2; // when the agent appended it
+  string turn_id = 3; // the turn it belongs to; every event belongs to one
+  oneof kind {
+    // The turn kinds (L2 decision 10).
+    TurnStarted turn_started = 10;
+    UserMessage user_message = 11;
+    RouteChosen route_chosen = 12;
+    AnswerDelta answer_delta = 13;
+    AnswerReady answer_ready = 14;
+    TurnFinished turn_finished = 15;
+    // The work kinds (docs/issues/sre-agent.md §7), in any route's turn.
+    NodeStarted node_started = 20;
+    NodeFinished node_finished = 21;
+    ToolCall tool_call = 22;
+    ToolResult tool_result = 23;
+    EvidenceAdded evidence_added = 24;
+    GapFound gap_found = 25;
+    HypothesisChanged hypothesis_changed = 26;
+    BeliefContribution belief_contribution = 27;
+    SkepticChallenge skeptic_challenge = 28;
+    ClaimRejected claim_rejected = 29;
+    BudgetTick budget_tick = 30;
+    NarrativeDelta narrative_delta = 31;
+    CaseFileReady case_file_ready = 32;
+    Paused paused = 33;
+    Failed failed = 34;
+    Finished finished = 35;
+  }
+}
+
+// TurnStarted is the first event of every turn.
+message TurnStarted {
+  uint32 number = 1; // as Turn.number
+  string config_digest = 2; // the digest of the configuration the turn runs under
+}
+
+// UserMessage is the message that started the turn.
+message UserMessage {
+  string text = 1;
+}
+
+message RouteChosen {
+  Route route = 1;
+  string reason = 2;
+}
+
+// AnswerDelta appends text to the turn's answer as the model writes it, before verification.
+message AnswerDelta {
+  string text = 1;
+}
+
+// AnswerReady is the turn's verified answer: what survived the verifier, in order. Every turn
+// that answers sends exactly one, after its deltas and, for an investigation, its CaseFileReady.
+message AnswerReady {
+  repeated AnswerSegment segments = 1;
+}
+
+message AnswerSegment {
+  string text = 1;
+  repeated string evidence_ids = 2; // the citations; empty only when general is true
+  bool general = 3; // a general explanation that claims nothing about the system
+}
+
+// TurnFinished is the last event of every turn, with its terminal state (3 to 6).
+message TurnFinished {
+  TurnState state = 1;
+}
+
+// NodeStarted and NodeFinished bracket one run of a graph node (GraphNode.node_id).
+message NodeStarted {
+  string node_id = 1;
+  string run_id = 2; // pairs this start with its NodeFinished; parallel runs of a node differ
+  uint32 loop = 3; // 0 on the first pass through a loop
+}
+
+message NodeFinished {
+  string node_id = 1;
+  string run_id = 2;
+  int64 duration_ms = 3;
+  uint64 tokens = 4; // model tokens the run used; 0 for a node with no model call
+  string model_id = 5; // empty for a node with no model call
+  string prompt_hash = 6; // empty for a node with no prompt
+}
+
+// ToolCall and ToolResult bracket one call through the MCP tool gateway.
+message ToolCall {
+  string call_id = 1; // pairs this call with its ToolResult
+  string tool = 2; // the MCP tool name
+  string arguments_json = 3; // the call's arguments as a JSON object, redacted
+  string node_id = 4; // the node that made it
+}
+
+message ToolResult {
+  string call_id = 1;
+  ToolOutcome outcome = 2;
+  int64 duration_ms = 3;
+  uint32 busy_retries = 4; // `busy` replies retried before this result
+  bool cached = 5; // served from the conversation's cache, with no request
+  repeated string evidence_ids = 6; // the evidence it produced
+  string error = 7; // set when outcome is TOOL_OUTCOME_ERROR
+}
+
+// ToolOutcome is how a tool call ended. A consumer treats a number it does not recognise as an error.
+enum ToolOutcome {
+  TOOL_OUTCOME_UNSPECIFIED = 0;
+  TOOL_OUTCOME_OK = 1;
+  TOOL_OUTCOME_ERROR = 2;
+  TOOL_OUTCOME_BUSY = 3; // still busy after the bounded retries
+}
+
+message EvidenceAdded {
+  Evidence evidence = 1;
+}
+
+// Evidence is one record of the conversation's evidence ledger (docs/issues/sre-agent.md §6).
+message Evidence {
+  string evidence_id = 1; // unique in the conversation; what citations name
+  string tool = 2;
+  string arguments_digest = 3;
+  ContainerRef container = 4; // absent for evidence about no single container
+  TimeRange range = 5;
+  string cursor = 6; // the tool's cursor, when it returned one
+  string excerpt = 7; // the values or the excerpt, compact and redacted
+  string link = 8; // a path inside the web app, starting with "/": ?logsAt= for logs, ?tab=stats&statsRange= for metrics
+  string signal = 9; // set on a record a signal derived, not a tool call (its registered name); tool is then empty
+  repeated string derived_from = 10; // the evidence ids a derived record was computed from, all earlier in the ledger
+}
+
+message GapFound {
+  Gap gap = 1;
+}
+
+// Gap is missing data the conversation knows about (docs/issues/sre-agent.md §6).
+message Gap {
+  string gap_id = 1;
+  string kind = 2; // the MCP field it came from: coverage, unavailable, null_points, not_archived, omitted, truncated, unsearched, containers_not_searched, metrics_disabled, archive_disabled
+  string tool = 3;
+  ContainerRef container = 4;
+  TimeRange range = 5;
+  string detail = 6;
+}
+
+message HypothesisChanged {
+  string hypothesis_id = 1; // the catalog id, or one the model added
+  string title = 2;
+  HypothesisStatus status = 3;
+  double log_odds = 4; // the sum of its BeliefContribution weights
+  double confidence = 5; // 0 to 1, from log_odds
+}
+
+// HypothesisStatus: a hypothesis whose only test hits a blind spot is untestable, not refuted.
+// A consumer treats a number it does not recognise as live.
+enum HypothesisStatus {
+  HYPOTHESIS_STATUS_UNSPECIFIED = 0;
+  HYPOTHESIS_STATUS_LIVE = 1;
+  HYPOTHESIS_STATUS_REFUTED = 2;
+  HYPOTHESIS_STATUS_UNTESTABLE = 3;
+}
+
+// BeliefContribution is one recorded log-odds contribution of a piece of evidence to a hypothesis.
+message BeliefContribution {
+  string hypothesis_id = 1;
+  string evidence_id = 2;
+  double weight = 3; // log-odds, signed
+  Stance stance = 4;
+}
+
+// Stance is how a piece of evidence bears on a hypothesis. A consumer treats a number it does not
+// recognise as inconclusive.
+enum Stance {
+  STANCE_UNSPECIFIED = 0;
+  STANCE_SUPPORTS = 1;
+  STANCE_REFUTES = 2;
+  STANCE_INCONCLUSIVE = 3;
+}
+
+message SkepticChallenge {
+  string hypothesis_id = 1; // the leader it challenges
+  string text = 2;
+  ChallengeDisposition disposition = 3;
+}
+
+// ChallengeDisposition: each skeptic challenge becomes a test or a flag.
+enum ChallengeDisposition {
+  CHALLENGE_DISPOSITION_UNSPECIFIED = 0;
+  CHALLENGE_DISPOSITION_TEST = 1;
+  CHALLENGE_DISPOSITION_FLAG = 2;
+}
+
+// ClaimRejected is a claim the verifier dropped from an answer or a case file.
+message ClaimRejected {
+  string claim = 1;
+  repeated string evidence_ids = 2; // what it cited, if anything
+  RejectionReason reason = 3;
+}
+
+// RejectionReason: a claim must cite evidence ids that exist, with matching values and times.
+enum RejectionReason {
+  REJECTION_REASON_UNSPECIFIED = 0;
+  REJECTION_REASON_UNCITED = 1;
+  REJECTION_REASON_UNKNOWN_EVIDENCE = 2;
+  REJECTION_REASON_MISMATCH = 3; // a cited value or time does not match the ledger
+}
+
+// BudgetTick reports budget use, per turn and per conversation (L2_SCOPE.md §3.8).
+message BudgetTick {
+  BudgetUsage turn = 1;
+  BudgetUsage conversation = 2;
+}
+
+message BudgetUsage {
+  Budget tool_calls = 1;
+  Budget model_calls = 2;
+  Budget tokens = 3;
+  Budget wall_time_ms = 4;
+}
+
+message Budget {
+  uint64 used = 1;
+  uint64 limit = 2; // 0: no limit configured
+}
+
+// NarrativeDelta appends text to an investigation's running narrative; it is not the answer.
+message NarrativeDelta {
+  string text = 1;
+}
+
+message CaseFileReady {
+  CaseFile case_file = 1;
+}
+
+// CaseFile is an investigation's result (L2_SCOPE.md §3.8). Every claim in it cites evidence.
+message CaseFile {
+  bool inconclusive = 1;
+  string verdict = 2; // the leading finding; when inconclusive, why
+  string hypothesis_id = 3; // the leader; empty when inconclusive
+  double confidence = 4;
+  repeated CaseFileEntry timeline = 5;
+  repeated RejectedHypothesis rejected = 6;
+  repeated string blind_spot_gap_ids = 7;
+  repeated string next_steps = 8; // read-only steps only
+  string settle_with = 9; // when inconclusive: the evidence that would settle it
+}
+
+message CaseFileEntry {
+  int64 time_unix_nano = 1;
+  string text = 2;
+  repeated string evidence_ids = 3;
+}
+
+message RejectedHypothesis {
+  string hypothesis_id = 1;
+  string reason = 2;
+  repeated string evidence_ids = 3;
+}
+
+// Paused: the turn stopped and can be resumed with ResumeTurn.
+message Paused {
+  PauseReason reason = 1;
+  string detail = 2;
+  int64 resume_after_unix_nano = 3; // when a retry may succeed; 0 when unknown
+}
+
+// PauseReason. A consumer treats a number it does not recognise as a pause it cannot explain.
+enum PauseReason {
+  PAUSE_REASON_UNSPECIFIED = 0;
+  PAUSE_REASON_PLAN = 1; // the ChatGPT plan provider paused it: its usage limit, or a failed stream
+  PAUSE_REASON_INTERRUPTED = 2; // the agent restarted while the turn ran
+}
+
+// Failed: a failure inside the turn's work. TurnFinished still ends the turn.
+message Failed {
+  string node_id = 1; // empty when no single node failed
+  string message = 2;
+}
+
+// Finished: the investigation subgraph ended with its case file.
+message Finished {
+  bool inconclusive = 1;
+  uint32 loops = 2; // the route.after_verify rounds it took
+}
+
+// Graph is the configured conversation graph with its investigation subgraph, laid out by the agent.
+message Graph {
+  string config_digest = 1;
+  repeated GraphNode nodes = 2;
+  repeated GraphEdge edges = 3;
+}
+
+message GraphNode {
+  string node_id = 1;
+  string label = 2;
+  string subgraph = 3; // the containing subgraph's node_id; empty at the top level
+  string lane = 4; // parallel runs share a node and differ by lane; empty for a single lane
+  double x = 5; // the agent's layout, in its own units
+  double y = 6;
+}
+
+message GraphEdge {
+  string from_node_id = 1;
+  string to_node_id = 2;
+  string outcome = 3; // the router outcome that takes it; empty for a plain edge
+}
+
+// Provider is the configured model provider (SRE_LLM_PROVIDER, L2_SCOPE.md §5.1).
+enum Provider {
+  PROVIDER_UNSPECIFIED = 0;
+  PROVIDER_OPENAI_API_KEY = 1;
+  PROVIDER_CHATGPT_PLAN = 2;
+}
+
+// ProviderState. A consumer treats a number it does not recognise as unavailable.
+enum ProviderState {
+  PROVIDER_STATE_UNSPECIFIED = 0;
+  PROVIDER_STATE_READY = 1;
+  PROVIDER_STATE_PAUSED = 2; // the plan's usage limit
+  PROVIDER_STATE_SIGN_IN_REQUIRED = 3; // invalid_grant: sign in again
+  PROVIDER_STATE_FORBIDDEN = 4; // 403
+  PROVIDER_STATE_UNAVAILABLE = 5; // 503, or not reachable
+}
+
+message ProviderStatus {
+  Provider provider = 1;
+  ProviderState state = 2;
+  repeated RoleModel models = 3;
+  int64 sign_in_expires_unix_nano = 4; // the plan sign-in's expiry; 0 for the API key
+  int64 resume_after_unix_nano = 5; // when PAUSED: when the limit resets; 0 when unknown
+  string detail = 6;
+}
+
+message RoleModel {
+  string role = 1; // a model role from agent.yaml
+  string model_id = 2;
+}

@@ -1,0 +1,172 @@
+syntax = "proto3";
+
+package observability.messaging.v1;
+
+option go_package = "github.com/asadawan01/frondro/packages/generated-proto/observability/messaging/v1;messagingv1";
+
+// Telemetry payloads an agent publishes (ARCHITECTURE.md §6.4-§6.7). Messages only: this
+// architecture defines no RPC services (§54 #4). Every field below is permanent once
+// committed; change additively.
+//
+// Every published payload is exactly one root message, and every root leads with
+// schema_version = 1 (producers set 1): LogBatch, ContainerStats, DockerEvent,
+// AgentHeartbeat, StreamStatus. LogEntry and StreamWarning are element types, versioned by
+// the root that carries them. Durable roots (LogBatch, DockerEvent, StreamStatus; §4.3)
+// carry a unique id in field 2 for duplicate-safe consumption. Ephemeral roots
+// (ContainerStats, AgentHeartbeat; §5.3) carry no id, sequence or generation.
+
+// LogEntry is one line of container output (ARCHITECTURE.md §6.4).
+message LogEntry {
+  uint64 sequence = 1; // restarts at 0 for each stream_generation
+  string container_id = 2; // full 64-hex id
+  int64 timestamp_unix_nano = 3; // the source timestamp Docker reported; 0 when none
+
+  enum Stream {
+    STREAM_UNSPECIFIED = 0;
+    STREAM_STDOUT = 1;
+    STREAM_STDERR = 2;
+  }
+
+  Stream stream = 4;
+  bytes data = 5; // raw output without its trailing newline; never assumed to be UTF-8
+}
+
+// LogBatch is the published log payload (ARCHITECTURE.md §6.4, §9).
+message LogBatch {
+  uint32 schema_version = 1;
+  string batch_id = 2; // globally unique; unchanged when the same batch is re-published
+  string host_id = 3;
+  string container_id = 4; // full 64-hex id
+  string stream_generation = 5;
+  uint64 first_sequence = 6;
+  uint64 last_sequence = 7;
+  int64 ingest_timestamp_unix_nano = 8; // when the agent flushed the batch
+  repeated LogEntry entries = 9; // in sequence order
+}
+
+// ContainerStats is one normalized stats sample, derived at the agent (ARCHITECTURE.md §6.5,
+// §21). A newer sample supersedes an older one.
+message ContainerStats {
+  uint32 schema_version = 1;
+  string host_id = 2;
+  string container_id = 3; // full 64-hex id
+  int64 timestamp_unix_nano = 4; // when the sample was read
+
+  // Rates are unset, never 0, when they cannot be derived: on the first sample of a stream
+  // and after a counter reset.
+  optional double cpu_percent = 5; // percent of one CPU: 0 to 100 × online_cpus
+
+  uint64 memory_used_bytes = 6;
+  uint64 memory_limit_bytes = 7;
+
+  uint64 network_rx_bytes_total = 8; // cumulative
+  uint64 network_tx_bytes_total = 9; // cumulative
+
+  optional double network_rx_bytes_per_second = 10;
+  optional double network_tx_bytes_per_second = 11;
+
+  double memory_percent = 12; // memory_used_bytes / memory_limit_bytes × 100; 0 when the limit is 0
+  uint32 online_cpus = 13; // CPUs available to the container; 0 when unknown
+  uint64 cpu_usage_nanoseconds_total = 14; // cumulative CPU time: Docker's cpu_stats.cpu_usage.total_usage; 0 from an agent that predates it (L2-M1-P01)
+}
+
+// DockerEvent is one container lifecycle event (ARCHITECTURE.md §6.6, §20).
+message DockerEvent {
+  uint32 schema_version = 1;
+  // Deterministic: the same Docker event always yields the same event_id, including when
+  // the agent reads it again after reconnecting.
+  string event_id = 2;
+  string host_id = 3;
+  string container_id = 4; // full 64-hex id
+  string action = 5; // create, start, stop, die, destroy, restart or rename
+  int64 timestamp_unix_nano = 6; // when Docker recorded the event
+  string container_name = 7; // without the leading slash; after a rename, the new name
+  string image = 8;
+}
+
+// DockerConnectivity is the agent's last observed reachability of the Docker Engine.
+// DOCKER_CONNECTIVITY_UNSPECIFIED means not yet probed and is never read as connected.
+enum DockerConnectivity {
+  DOCKER_CONNECTIVITY_UNSPECIFIED = 0;
+  DOCKER_CONNECTIVITY_CONNECTED = 1;
+  DOCKER_CONNECTIVITY_UNAVAILABLE = 2;
+}
+
+// AgentHeartbeat is the agent's periodic liveness signal (ARCHITECTURE.md §6.7, §30).
+message AgentHeartbeat {
+  uint32 schema_version = 1;
+  string host_id = 2;
+  string agent_id = 3;
+  string agent_version = 4;
+  string session_id = 5; // new each time the agent process starts; the totals below reset with it
+  int64 sent_at_unix_nano = 6;
+  DockerConnectivity docker_connectivity = 7;
+  uint32 active_log_streams = 8;
+  uint32 active_stats_streams = 9;
+  uint64 log_entries_dropped_total = 10; // entries dropped before JetStream accepted them
+  uint64 queue_overflow_total = 11; // publish-queue overflow occurrences
+  uint32 active_stream_leases = 12; // stream leases the agent currently holds for requesters
+  uint64 jetstream_publish_errors_total = 13; // JetStream publishes by the agent that failed
+
+  // ArchiveCollector is the archive collector's cap and its four archive_containers gauges
+  // (L1_SCOPE.md §3.3.6, §3.7), for the Archive status card's backfill progress (L1-M9-W21 D1).
+  // An agent built with this message always sets it; unset means an agent that predates it.
+  message ArchiveCollector {
+    uint32 max_containers = 1; // LOG_ARCHIVE_MAX_CONTAINERS; 0: the collector is off and every gauge is 0
+    uint32 following = 2; // holds a slot and follows
+    uint32 backfilling = 3; // holds a slot and drains behind "now" (waiting for a backfill token included)
+    uint32 drained = 4; // stopped and read to its end; no slot
+    uint32 over_cap = 5; // waiting for a slot under max_containers
+  }
+  ArchiveCollector archive_collector = 14;
+
+  // MetricsPublisher is the durable metrics publisher's resolution and counters (L2_SCOPE.md §3.3.3;
+  // L1 🔶23), for the Metrics status card. An agent built with this message always sets it; unset
+  // means an agent that predates it. Its totals reset with session_id.
+  message MetricsPublisher {
+    uint32 resolution_ms = 1; // METRICS_RESOLUTION in ms; 0: the publisher is off and every counter stays 0
+    uint64 batches_published_total = 2; // batches OBS_METRICS acknowledged, duplicate acknowledgements included
+    uint64 batches_dropped_total = 3; // batches discarded unacknowledged: the oldest, when the buffer was full
+    uint64 buffered_bytes = 4; // encoded batch bytes waiting to be published now; at most METRICS_BUFFER_BYTES
+  }
+  MetricsPublisher metrics_publisher = 15;
+}
+
+// StreamState is a lifecycle change of one source stream (ARCHITECTURE.md §29.1, §29.2, §40).
+enum StreamState {
+  STREAM_STATE_UNSPECIFIED = 0;
+  STREAM_STATE_CONNECTED = 1; // a source stream opened for a key with no live earlier generation
+  STREAM_STATE_ENDED = 2; // the source stream closed and the container was not seen to stop
+  STREAM_STATE_CONTAINER_STOPPED = 3; // the source stream closed because the container stopped
+  STREAM_STATE_GENERATION_CHANGED = 4; // a demanded stream reopened under a new stream_generation
+}
+
+// StreamWarningReason says why a stream lost data (ARCHITECTURE.md §11, §29.5).
+enum StreamWarningReason {
+  STREAM_WARNING_REASON_UNSPECIFIED = 0;
+  STREAM_WARNING_REASON_MESSAGES_DROPPED = 1; // the bounded publish queue dropped its oldest data
+}
+
+// StreamStatus is the single payload for stream status events: a lifecycle change or a
+// warning (ARCHITECTURE.md §4.3, §29). Exactly one kind is set.
+message StreamStatus {
+  uint32 schema_version = 1;
+  string status_id = 2; // globally unique; unchanged when the same status is re-published
+  string host_id = 3;
+  string container_id = 4; // full 64-hex id
+  string stream_type = 5; // "logs" or "stats"
+  string stream_generation = 6; // the generation this status is about
+  int64 timestamp_unix_nano = 7; // when the agent observed it
+  oneof kind {
+    StreamState state = 8;
+    StreamWarning warning = 9;
+  }
+}
+
+// StreamWarning reports data lost from one stream generation (ARCHITECTURE.md §11, §29.5).
+message StreamWarning {
+  StreamWarningReason reason = 1;
+  uint64 dropped_entries = 2; // entries dropped since the previous warning for this generation
+  uint64 first_dropped_sequence = 3; // lowest dropped sequence in this report
+  uint64 last_dropped_sequence = 4; // highest dropped sequence in this report
+}

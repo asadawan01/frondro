@@ -1,0 +1,64 @@
+# The standalone agent unit for a remote host (L1-M3-I10; L1_SCOPE.md §3.1.7; L1_DESIGN.md §5, §6.7).
+# One agent and nothing else: it runs on a machine other than the central stack's, reaches NATS over
+# TLS with this host's own .creds, and opens no inbound port (ARCHITECTURE.md §17 #3, §36).
+#
+# It is not run from this directory. `hostctl bundle <host_id>` (or `make agent-bundle HOST=<id>`)
+# copies it byte for byte into <HOSTCTL_STATE_DIR>/bundles/<id>/, beside agent.env, this host's
+# agent-<id>.creds, the dev CA ca.crt and a README (tracker S4). On the remote host, in that
+# directory:
+#
+#   docker load -i agent-image.tar
+#   docker compose --env-file agent.env up -d
+#
+# agent.env has two uses (spec D4): --env-file feeds the HOST_ID and DOCKER_SOCKET_GID
+# interpolations below, and env_file passes every key to the agent. Always pass
+# --env-file agent.env: without it, both interpolations refuse.
+#
+# `make gates` (compose-config) validates this file against the example env (spec D5):
+#   docker compose -f deploy/agent/docker-compose.yml --env-file deploy/agent/agent.env.example config --quiet --no-env-resolution
+# NATS_URL is per host, so it lives in agent.env and never here; nats-tls-required checks the
+# documented value in agent.env.example (spec D3).
+#
+# The project name is fixed (spec D12): a re-installed bundle, after `hostctl rotate`, replaces the
+# agent instead of running a second one beside it, which the backend would flag as a duplicate agent.
+name: obs-agent
+
+services:
+  agent:
+    # The image `make agent-bundle` saved as agent-image.tar and `docker load` restores. It is never
+    # pulled, so an offline host never asks a registry for an unpublished name (spec D12). There is
+    # no build, depends_on, ports, expose or healthcheck: the agent has no inbound port, and its
+    # liveness is its NATS heartbeat (MVP_SCOPE.md §6.1; invariant 3).
+    image: docker-observability-agent
+    pull_policy: never
+    # Restarted after a crash or a daemon restart, never after `docker compose stop` (spec D7, D8).
+    # A revoked identity exits 1 on every attempt and retries with Docker's backoff, at most once a
+    # minute: after `hostctl remove` or `hostctl rotate -finish`, run `docker compose down` here.
+    restart: unless-stopped
+    env_file:
+      - path: agent.env   # required (the default): compose refuses a bundle without it (spec D5)
+    # These two beat env_file (spec D9): they are the bind targets below, the same on every host.
+    environment:
+      NATS_TLS_CA: /etc/nats-tls/ca.crt
+      NATS_CREDS_FILE: /etc/nats-creds/agent.creds
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock   # the unit's one socket mount (invariant 1)
+      # The dev CA that signed the NATS server certificate (D-88): one read-only file, never ca.key.
+      - type: bind
+        source: ./ca.crt
+        target: /etc/nats-tls/ca.crt
+        read_only: true
+        bind:
+          create_host_path: false
+      # This host's own .creds, named by HOST_ID, so the file and the identity cannot disagree (D-91;
+      # invariant 7). One read-only file: 0644 for the nonroot agent, inside the 0700 bundle directory.
+      - type: bind
+        source: "./agent-${HOST_ID:?set HOST_ID in agent.env and run docker compose --env-file agent.env}.creds"
+        target: /etc/nats-creds/agent.creds
+        read_only: true
+        bind:
+          create_host_path: false
+    # The image runs as nonroot uid 65532; this host's docker group grants it the socket, never root
+    # (ARCHITECTURE.md §17 #1; L1_DESIGN.md §6.7).
+    group_add:
+      - "${DOCKER_SOCKET_GID:?set DOCKER_SOCKET_GID in agent.env to this host's docker group (stat -c %g /var/run/docker.sock)}"

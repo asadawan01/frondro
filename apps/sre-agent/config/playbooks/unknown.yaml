@@ -1,0 +1,10 @@
+# yaml-language-server: $schema=../../schemas/playbook.schema.json
+# A playbook (spec L2-M3-S06 §6.3, D9-D11; provisional, D29): picked when no keyword hits.
+apiVersion: sre.investigator/v1
+kind: Playbook
+metadata:
+  name: unknown
+symptom: unknown
+seed: [oom-kill, memory-leak, traffic-burst, dependency-failure, crash-loop, redeploy-regression]
+baselines: [24h, 7d]
+added: {limit: 2, weight: 0.4}

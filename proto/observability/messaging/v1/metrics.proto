@@ -1,0 +1,71 @@
+syntax = "proto3";
+
+package observability.messaging.v1;
+
+option go_package = "github.com/asadawan01/frondro/packages/generated-proto/observability/messaging/v1;messagingv1";
+
+// Durable container metrics payloads (L1 🔶23 = L2 🔶8; L2_SCOPE.md §3.2.3; ARCHITECTURE.md §5.3, §6.5).
+// Messages only: no RPC services (§54 #4). Every field below is permanent once committed; change additively.
+//
+// Two roots, each leading with schema_version = 1 (writers set 1). ContainerMetricsBatch is published by an
+// agent's metrics publisher on obs.metrics.stats.<host_id> into JetStream OBS_METRICS and consumed by the
+// metrics-writer. MetricsState is one host's document in the KV bucket OBS_METRICS_STATE (key = host_id),
+// written only by the metrics-writer and read by it and by the backend. Like archive.proto's roots, neither
+// carries an id in field 2: a batch is duplicate-safe by its deterministic Nats-Msg-Id (L2_SCOPE.md §3.3.3)
+// inside the stream's duplicate window and by the writer's per-host newest ingested sample time; a state
+// document is replaced whole. ContainerMetrics is an element type, versioned by its root. The live stats
+// path is unchanged: ContainerStats stays telemetry.proto's Core NATS root, and nothing here embeds it.
+
+// ContainerMetricsBatch is one host's samples since its previous flush.
+message ContainerMetricsBatch {
+  uint32 schema_version = 1;
+  string host_id = 2; // equals the subject's host token
+  uint32 resolution_ms = 3; // the host's METRICS_RESOLUTION: 1000 to 60000, a whole multiple of the sampling interval; never 0
+  repeated ContainerMetrics containers = 4; // a container_id at most once per batch; any order
+}
+
+// ContainerMetrics is one container's part of a batch: its identity, its samples, and whether it is gone.
+message ContainerMetrics {
+  // Identity is the container's labels on every series (L2_SCOPE.md §3.4.8), from the inspect the agent
+  // already does.
+  message Identity {
+    string name = 1; // without the leading slash
+    string compose_project = 2; // label com.docker.compose.project; "" when absent
+    string compose_service = 3; // label com.docker.compose.service; "" when absent
+  }
+  // Sample is one recorded point at the host's resolution. Counters are cumulative, never rates.
+  message Sample {
+    int64 timestamp_unix_nano = 1; // when the daemon's sample was read (ContainerStats.timestamp_unix_nano)
+    uint64 cpu_usage_nanoseconds_total = 2; // cumulative CPU time (ContainerStats field 14)
+    uint64 network_rx_bytes_total = 3; // cumulative
+    uint64 network_tx_bytes_total = 4; // cumulative
+    uint64 memory_used_bytes = 5; // the working set (ContainerStats.memory_used_bytes)
+    uint64 memory_limit_bytes = 6; // as ContainerStats.memory_limit_bytes
+    uint32 online_cpus = 7; // CPUs available to the container; 0 when unknown
+    // The interval's peaks: set only when resolution_ms exceeds the sampling interval.
+    optional double cpu_percent_peak = 8; // highest cpu_percent in the interval; unset when no rate was derived in it
+    optional uint64 memory_used_bytes_peak = 9; // highest memory_used_bytes in the interval
+  }
+  string container_id = 1; // full 64-hex id
+  Identity identity = 2; // set on every ContainerMetrics
+  repeated Sample samples = 3; // oldest first, timestamps strictly increasing; empty only on a removal marker
+  int64 removed_unix_nano = 4; // removal marker: when the container was seen destroyed (Docker's destroy time, or when the agent found it gone); the container's last appearance; 0 otherwise
+}
+
+// MetricsState is one host's metrics document: resolution, ingest and rollup progress, and inventory
+// (L2_SCOPE.md §3.2.3).
+message MetricsState {
+  // ContainerRecord is one container the writer has ingested samples or a removal marker for.
+  message ContainerRecord {
+    string container_id = 1; // full 64-hex id
+    int64 last_seen_unix_nano = 2; // timestamp of its newest ingested sample; 0 if it never had one
+    int64 removed_unix_nano = 3; // from its removal marker; 0 while it exists
+  }
+  uint32 schema_version = 1;
+  string host_id = 2; // equals the key
+  int64 updated_unix_nano = 3; // when the writer wrote this document
+  uint32 resolution_ms = 4; // resolution_ms of the newest ingested batch
+  int64 newest_sample_unix_nano = 5; // timestamp of the newest sample ingested for this host; 0 before the first
+  int64 rollup_watermark_unix_nano = 6; // end of the newest window written to the rollup tier; 0 before the first
+  repeated ContainerRecord containers = 7; // at most 4096 (L2_SCOPE.md §3.2.3); any order
+}

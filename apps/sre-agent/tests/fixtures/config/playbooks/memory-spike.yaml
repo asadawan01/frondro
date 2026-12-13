@@ -1,0 +1,9 @@
+# The test fixture (spec L2-M3-S01 §10).
+apiVersion: sre.investigator/v1
+kind: Playbook
+metadata:
+  name: memory-spike
+symptom: memory-spike
+seed: [oom-kill]
+gather_first: [get_container_stats_history]
+baselines: [24h]

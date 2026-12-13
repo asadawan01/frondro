@@ -1,0 +1,728 @@
+/* Overview, Events, History and Settings. Every class here is prefixed `ins-`. */
+
+/* ================= Shared ================= */
+.ins-row-link {
+  color: inherit;
+  transition: background var(--t-fast) var(--ease-out);
+}
+.ins-row-link:hover {
+  background: var(--panel); /* v0's row hover (L2-M3-W10 D17) */
+}
+.ins-row-link.group__row {
+  padding: 10px var(--s-4);
+}
+.ins-chevron {
+  width: 14px;
+  height: 14px;
+  color: var(--label-4);
+  flex: none;
+}
+.ins-live {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 9px 0 7px;
+  border-radius: var(--r-pill);
+  background: var(--fill-4);
+  color: var(--label-2);
+  font-size: var(--text-caption);
+  font-weight: 500;
+  white-space: nowrap;
+  flex: none;
+}
+.ins-more {
+  margin-left: auto;
+  color: var(--accent-text);
+  font-size: var(--text-footnote);
+  font-weight: 500;
+}
+.ins-more:hover {
+  text-decoration: underline;
+}
+
+/* Tinted (not solid) icon tile: quieter than the Settings tile, for status rows and stat cards. */
+.ins-tint {
+  background: var(--gray-wash);
+  color: var(--gray-text);
+}
+.ins-tint--green {
+  background: var(--green-wash);
+  color: var(--green-text);
+}
+.ins-tint--orange {
+  background: var(--orange-wash);
+  color: var(--orange-text);
+}
+.ins-tint--red {
+  background: var(--red-wash);
+  color: var(--red-text);
+}
+.ins-tint--yellow {
+  background: var(--yellow-wash);
+  color: var(--yellow-text);
+}
+.ins-tint--blue {
+  background: var(--accent-wash);
+  color: var(--accent-text);
+}
+.ins-tint--purple {
+  background: var(--purple-wash);
+  color: var(--purple-text);
+}
+
+/* ================= Overview (L2-M3-W10: v0's tiles, host cards and mini-kv facts, D17–D19) ================= */
+.ins-stat {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  row-gap: 2px;
+  align-items: start;
+  padding: 14px var(--s-4);
+}
+.ins-stat__value {
+  grid-column: 1;
+  line-height: 1.1;
+}
+/* v0's mono tile value; beats .t-title1 by specificity (D18). */
+.ins-stat > .ins-stat__value {
+  font-family: var(--font-mono);
+  font-size: var(--text-title1);
+  font-weight: 600;
+  letter-spacing: -0.04em;
+  line-height: 1.1;
+}
+.ins-stat__value small {
+  margin-left: 4px;
+  font-size: var(--text-headline);
+  font-weight: 500;
+  letter-spacing: 0;
+  color: var(--label-2);
+}
+.ins-stat__label {
+  grid-column: 1 / -1;
+  margin-top: 6px;
+}
+.ins-stat__caption {
+  grid-column: 1 / -1;
+  color: var(--label-3);
+  font-size: var(--text-caption);
+}
+.ins-stat .tile {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.ins-healthy {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  color: var(--label-2);
+}
+.ins-healthy svg {
+  width: 16px;
+  height: 16px;
+  color: var(--green-text);
+}
+
+.ins-host {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px var(--s-4);
+  color: inherit;
+  transition: border-color var(--t-fast) var(--ease-out);
+}
+/* v0's host card hover: an accent edge instead of the lift. */
+.ins-host.card--hover:hover {
+  border-color: var(--accent-text);
+  box-shadow: none;
+  transform: none;
+}
+.ins-host.is-offline .ins-host__name,
+.ins-host.is-offline .ins-host__desc {
+  color: var(--label-2);
+}
+.ins-host.is-offline .ins-host__icon {
+  opacity: 0.5;
+}
+.ins-host__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.ins-host__name {
+  font-size: var(--text-callout);
+  font-weight: 700;
+  letter-spacing: -0.008em;
+  line-height: 1.25;
+}
+.ins-host__desc {
+  color: var(--label-2);
+  line-height: 1.3;
+}
+.ins-host__env {
+  font-size: var(--text-caption);
+  color: var(--label-3);
+}
+
+/* Container-state proportions. The text legend beneath carries the numbers; the bar is the glance. */
+.ins-statebar {
+  display: flex;
+  gap: 2px;
+  height: 6px;
+}
+.ins-statebar > i {
+  display: block;
+  min-width: 4px;
+  border-radius: var(--r-pill);
+  background: var(--fill-2);
+}
+.ins-statebar > i:only-child {
+  flex: 1;
+}
+.ins-statebar__running {
+  background: var(--green-fill) !important;
+}
+.ins-statebar__restarting {
+  background: var(--orange-fill) !important;
+}
+.ins-statebar__paused {
+  background: var(--yellow-fill) !important;
+}
+.ins-statebar__stopped {
+  background: var(--gray-fill) !important;
+  opacity: 0.55;
+}
+.ins-statelegend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  margin-top: 7px;
+  font-size: var(--text-footnote);
+  color: var(--label-2);
+}
+.ins-statelegend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.ins-statelegend .dot {
+  width: 6px;
+  height: 6px;
+}
+
+/* v0's mini-kv: one row per fact, the value right-aligned and wrapping rather than clipped (D19). */
+.ins-facts {
+  display: grid;
+  gap: 4px;
+  padding-top: var(--s-3);
+  border-top: 1px solid var(--separator);
+  font-size: var(--text-footnote);
+}
+.ins-facts > div {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--s-3);
+  align-items: baseline;
+}
+.ins-facts dt {
+  color: var(--label-2);
+}
+.ins-facts dd {
+  color: var(--body-ink);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+/* ================= Events ================= */
+.ins-event {
+  min-height: 48px;
+}
+.ins-event.is-new {
+  animation: rise-in var(--t-slow) var(--ease-out) both;
+}
+.ins-event.is-new::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--accent-wash);
+  pointer-events: none;
+  animation: ins-fade-out 2.4s var(--ease-out) forwards;
+}
+@keyframes ins-fade-out {
+  to {
+    opacity: 0;
+  }
+}
+.ins-event__time {
+  color: var(--label-2);
+  font-size: var(--text-footnote);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.ins-day {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-2);
+  margin: 0 0 var(--s-2) var(--s-4);
+}
+.ins-day + .group {
+  margin-bottom: var(--s-6);
+}
+
+/* ================= History ================= */
+/* L2-M3-W12 D16: v0's .history-search spacing and its search-bar lift; W08's :focus-within ring is kept (D14). */
+.ins-query {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px var(--s-4);
+}
+.ins-query__main {
+  display: flex;
+  gap: var(--s-2);
+}
+.ins-query__main .search {
+  flex: 1;
+  height: 36px;
+  border-radius: var(--r-md);
+  font-size: var(--text-callout);
+  box-shadow: 0 2px 4px var(--shadow);
+}
+.ins-query__main .search > svg {
+  left: 11px;
+  width: 16px;
+  height: 16px;
+}
+.ins-query__main .search input {
+  padding-left: 36px;
+}
+.ins-query__filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+}
+.ins-query__filters .select {
+  width: auto;
+  min-width: 150px;
+}
+.ins-range svg:last-child {
+  color: var(--label-3);
+  width: 12px;
+  height: 12px;
+}
+.ins-summary {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-3);
+  margin: var(--s-6) 0 var(--s-2);
+}
+/* L2-M3-W12 D16: the section heading's 15/700 and the chart card's 700 title (W10 D16, W11 D25 parity). */
+.ins-summary h2 {
+  font-size: var(--text-headline);
+  font-weight: 700;
+}
+.ins-volume {
+  padding: 14px var(--s-4) var(--s-3);
+}
+.ins-volume__head {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  margin-bottom: var(--s-2);
+}
+.ins-volume__head > .t-body-strong {
+  font-weight: 700;
+  color: var(--label-1);
+}
+
+.ins-results {
+  margin-top: var(--s-4);
+  overflow: hidden;
+  background: var(--bg-log);
+}
+/* L2-M3-W12 D16: after v0's .log-head, an 11 px / 700 column header. */
+.ins-results__head {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  height: 30px;
+  padding: 0 var(--s-4);
+  background: var(--bg-elevated);
+  border-bottom: 1px solid var(--separator);
+  font-size: var(--text-caption);
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
+  color: var(--label-2);
+}
+/* L2-M3-W12 D6: a hit is on the log pitch, --log-row-h with --log-font mono and the live row's hairline
+   (scope §3.5.10: 21 px rows, 12 px mono text), so it follows Row density like the viewer. Centred, not
+   baseline-aligned: mixed font sizes on one baseline would grow the row (spec G2). theme.test.ts W12-R3. */
+.ins-hit {
+  position: relative;
+  display: grid;
+  grid-template-columns: max-content 118px 30px minmax(0, 1fr);
+  align-items: center;
+  column-gap: var(--s-3);
+  padding: 0 var(--s-4) 0 calc(var(--s-4) - 3px);
+  border-left: 3px solid transparent;
+  box-shadow: inset 0 -1px 0 var(--log-row-rule);
+  font-family: var(--font-mono);
+  font-size: var(--log-font);
+  line-height: var(--log-row-h);
+  color: var(--log-text);
+}
+.ins-hit:hover {
+  background: var(--log-hover);
+}
+.ins-hit--stderr {
+  border-left-color: var(--log-stderr-bar);
+  background: var(--log-stderr-wash);
+}
+.ins-hit__time {
+  color: var(--log-dim);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.ins-hit__src {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-family: var(--font-ui);
+  font-size: var(--text-footnote);
+  color: var(--label-2);
+}
+.ins-hit__src .dot {
+  width: 6px;
+  height: 6px;
+}
+.ins-hit__tag {
+  font-family: var(--font-ui);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: var(--log-stderr-text);
+}
+.ins-hit__msg {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ins-hit__msg mark {
+  padding: 0 1px;
+  border-radius: 2px;
+  background: var(--log-match);
+  color: inherit;
+}
+/* L2-M3-W12 D16: a bordered chip sized to the row (the pilot's .chead__id vocabulary). Shown on hover only:
+   a display: none link takes no focus, so it stays mouse-only (D14, owner question R3). */
+.ins-hit__open {
+  position: absolute;
+  top: 1px;
+  right: var(--s-3);
+  display: none;
+  align-items: center;
+  gap: 4px;
+  height: calc(var(--log-row-h) - 3px);
+  padding: 0 8px;
+  border: 1px solid var(--separator-strong);
+  border-radius: var(--r-xs);
+  background: var(--bg-elevated);
+  box-shadow: 0 1px 2px var(--shadow);
+  font-family: var(--font-ui);
+  font-size: var(--text-caption);
+  font-weight: 500;
+  color: var(--accent-text);
+}
+.ins-hit__open svg {
+  width: 11px;
+  height: 11px;
+}
+.ins-hit:hover .ins-hit__open,
+.ins-hit__open:focus-visible {
+  display: inline-flex;
+}
+.ins-results__foot {
+  display: flex;
+  justify-content: center;
+  padding: var(--s-3);
+  background: var(--bg-elevated);
+  border-top: 1px solid var(--separator);
+}
+.ins-footnote {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin-top: var(--s-5);
+  font-size: var(--text-footnote);
+  color: var(--label-3);
+  text-align: center;
+}
+.ins-footnote svg {
+  width: 13px;
+  height: 13px;
+  flex: none;
+}
+
+/* ================= Settings ================= */
+.ins-settings-section + .ins-settings-section {
+  margin-top: var(--s-6); /* L2-M3-W12 D17: W10's .section spacing */
+}
+/* L2-M3-W12 D15: a card's error row (the 401/403 line or a failure, in all three admin cards) takes v0's
+   .error-card edge. The words carry the state; the inset edge adds no width, so the label does not move. */
+.ins-settings-section .group__row:has(> .group__label[role="alert"]) {
+  box-shadow: inset 3px 0 0 var(--red-text);
+}
+.ins-appearance {
+  display: flex;
+  justify-content: center;
+  gap: var(--s-8);
+  padding: var(--s-5) var(--s-4) var(--s-4);
+}
+.ins-appearance__option {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--s-2);
+  color: var(--label-2);
+  font-size: var(--text-footnote);
+}
+.ins-appearance__option[aria-checked="true"] {
+  color: var(--label-1);
+  font-weight: 600;
+}
+
+/* A thumbnail of the app window. The light and dark sides are fixed pictures of Paper and Graphite,
+   drawn from tokens.css's --thumb-* roles via the --ins-* locals below (L2-M3-W12 D5). */
+.ins-thumb {
+  position: relative;
+  width: 104px;
+  height: 68px;
+  border-radius: var(--r-md);
+  overflow: hidden;
+  box-shadow:
+    0 0 0 1px var(--separator-strong),
+    0 1px 3px var(--shadow);
+  transition: box-shadow var(--t-fast);
+}
+.ins-appearance__option:hover .ins-thumb {
+  box-shadow:
+    0 0 0 1px var(--label-3),
+    0 1px 3px var(--shadow);
+}
+/* The ring's gap is the card's own plane, which the option sits on (L2-M3-W12 D5). */
+.ins-appearance__option[aria-checked="true"] .ins-thumb {
+  box-shadow:
+    0 0 0 2px var(--bg-elevated),
+    0 0 0 4.5px var(--accent);
+}
+.ins-thumb__pane {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: 30px 1fr;
+  background: var(--ins-window);
+}
+.ins-thumb__pane--light {
+  --ins-window: var(--thumb-paper-window);
+  --ins-side: var(--thumb-paper-side);
+  --ins-ink: var(--thumb-paper-ink);
+  --ins-ink-strong: var(--thumb-paper-ink-strong);
+  --ins-accent: var(--thumb-paper-accent);
+  --ins-danger: var(--thumb-paper-danger);
+}
+.ins-thumb__pane--dark {
+  --ins-window: var(--thumb-graphite-window);
+  --ins-side: var(--thumb-graphite-side);
+  --ins-ink: var(--thumb-graphite-ink);
+  --ins-ink-strong: var(--thumb-graphite-ink-strong);
+  --ins-accent: var(--thumb-graphite-accent);
+  --ins-danger: var(--thumb-graphite-danger);
+}
+.ins-thumb__pane--half {
+  clip-path: polygon(100% 0, 100% 100%, 0 100%);
+}
+.ins-thumb__side {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 5px;
+  background: var(--ins-side);
+}
+.ins-thumb__side i {
+  height: 3px;
+  border-radius: 2px;
+  background: var(--ins-ink);
+}
+.ins-thumb__side i:first-child {
+  width: 9px;
+  height: 9px;
+  margin-bottom: 2px;
+  border-radius: 3px;
+  background: var(--ins-accent);
+}
+.ins-thumb__side i:nth-child(3) {
+  background: var(--ins-accent);
+  opacity: 0.85;
+}
+.ins-thumb__main {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 9px 8px;
+}
+.ins-thumb__main i {
+  height: 3px;
+  border-radius: 2px;
+  background: var(--ins-ink);
+}
+.ins-thumb__main i:first-child {
+  width: 45%;
+  height: 4px;
+  margin-bottom: 3px;
+  background: var(--ins-ink-strong);
+}
+.ins-thumb__main i:nth-child(3) {
+  width: 82%;
+}
+.ins-thumb__main i:nth-child(4) {
+  width: 64%;
+  background: var(--ins-danger);
+  opacity: 0.7;
+}
+.ins-thumb__main i:nth-child(5) {
+  width: 90%;
+}
+.ins-thumb__main i:nth-child(6) {
+  width: 52%;
+}
+
+.ins-sample {
+  margin: 0 var(--s-4) var(--s-3);
+  padding: 6px 0;
+  border: 1px solid var(--separator-strong); /* L2-M3-W12 D17: v0's .preview-well */
+  border-radius: var(--r-md);
+  background: var(--bg-log);
+  font-family: var(--font-mono);
+  font-size: var(--log-font);
+  color: var(--log-text);
+  overflow: hidden;
+}
+.ins-sample__row {
+  display: flex;
+  gap: var(--s-3);
+  min-height: var(--log-row-h);
+  line-height: var(--log-row-h);
+  padding: 0 var(--s-3) 0 calc(var(--s-3) - 3px);
+  border-left: 3px solid transparent;
+  white-space: nowrap;
+  box-shadow: inset 0 -1px 0 var(--log-row-rule); /* L1-M5-W09 D10: the live row's hairline */
+}
+/* L1-M5-W09 D10: a static sample, so position is stable; the live row keys its shade on `row.id` (D2). */
+.ins-sample__row:nth-child(even) {
+  background-color: var(--log-row-shade);
+}
+.ins-sample__row.is-wrapped {
+  white-space: normal;
+  word-break: break-all;
+  padding-block: var(--log-wrap-pad);
+}
+/* L1-M5-W08 (🔶16): the sample's edge follows its level, as the live row's does; info has none.
+   L1-M5-W09 D5: the wash is an image layer above the shade. */
+.ins-sample__row--error {
+  border-left-color: var(--log-error-bar);
+  background-image: linear-gradient(var(--log-error-wash), var(--log-error-wash));
+}
+.ins-sample__row--warn {
+  border-left-color: var(--log-warn-bar);
+}
+.ins-sample__time {
+  color: var(--log-time); /* HOTFIX log-time-colour: mirrors .lrow__time */
+  flex: none;
+}
+.ins-sample__date {
+  color: var(--log-dim); /* L1-M5-W09 D6: the date is dimmer than the time */
+}
+.ins-sample__msg {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ins-sample__row.is-wrapped .ins-sample__msg {
+  overflow: visible;
+}
+.ins-level--info {
+  color: var(--log-level-info);
+}
+.ins-level--warn {
+  color: var(--log-level-warn);
+}
+.ins-level--error {
+  color: var(--log-level-error);
+  font-weight: 600;
+}
+
+.ins-account {
+  display: flex;
+  align-items: center;
+  gap: var(--s-4);
+  padding: var(--s-4);
+}
+.ins-account .t-title3 {
+  font-size: var(--text-headline); /* L2-M3-W12 D17: 15/700 */
+  font-weight: 700;
+}
+.ins-shortcuts {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0;
+}
+.ins-shortcuts > div {
+  display: contents;
+}
+.ins-shortcuts dt,
+.ins-shortcuts dd {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 36px;
+  border-bottom: 1px solid var(--separator);
+}
+.ins-shortcuts > div:last-child dt,
+.ins-shortcuts > div:last-child dd {
+  border-bottom: 0;
+}
+.ins-shortcuts dd {
+  justify-content: flex-end;
+}
+
+@media (max-width: 860px) {
+  .ins-hit {
+    grid-template-columns: max-content 30px minmax(0, 1fr);
+  }
+  .ins-hit__src {
+    display: none;
+  }
+  .ins-appearance {
+    gap: var(--s-4);
+  }
+}
+
+/* Non-row blocks inside a group still need the hairline that rows give each other. */
+.ins-sample + .group__row::before,
+.ins-account + .group__row::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: var(--s-4);
+  right: 0;
+  height: 1px;
+  background: var(--separator);
+}

@@ -1,0 +1,14 @@
+# yaml-language-server: $schema=../../schemas/hypothesis.schema.json
+# A failure mode (spec L2-M3-S06 §6.2; provisional, D29): memory grows and is never released.
+apiVersion: sre.investigator/v1
+kind: Hypothesis
+metadata:
+  name: memory-leak
+  title: "Memory leak: memory grows and is never released"
+applies_to: [memory-spike]
+predicts: [memory.rise]
+refuted_by: [memory.fall]
+tests:
+  - {use: logs.oom_messages, cost: 2}
+weights: {strong: 2.0, moderate: 1.0, weak: 0.4}
+blind_spots: [process.heap_profile]

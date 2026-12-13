@@ -1,0 +1,14 @@
+# Build-context filter for images built from the repository root (apps/agent/Dockerfile, apps/backend/Dockerfile).
+# .env holds dev secrets and must never reach a build context or an image layer.
+.git
+.env
+# hostctl state: credential material, never in a build context or an image layer.
+**/.hostctl
+**/node_modules
+apps/web
+apps/sre-agent
+apps/*/bin
+grounding
+specs
+tasks
+docs

@@ -1,0 +1,72 @@
+# Weekly dependency updates. Dependabot's pull requests follow the same route as any contribution (CONTRIBUTING.md).
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: "/"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: build
+      include: scope
+
+  - package-ecosystem: npm
+    directory: "/apps/web"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: build
+      include: scope
+    groups:
+      bufbuild:
+        patterns: ["@bufbuild/*"]
+
+  - package-ecosystem: uv
+    directory: "/apps/sre-agent"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: build
+      include: scope
+    groups:
+      protobuf-stack:
+        patterns: ["grpcio*", "protobuf", "mypy-protobuf", "types-grpcio", "types-protobuf"]
+
+  - package-ecosystem: docker
+    directories:
+      - "/apps/agent"
+      - "/apps/backend"
+      - "/apps/sre-agent"
+      - "/apps/web"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: build
+      include: scope
+
+  - package-ecosystem: docker-compose
+    directories:
+      - "/deploy/docker-compose"
+      - "/deploy/agent"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: build
+      include: scope
+    # Pinned on purpose and moved by hand: the metrics store, and the images this repository builds itself.
+    ignore:
+      - dependency-name: "victoriametrics/victoria-metrics"
+      - dependency-name: "docker-observability-*"
+
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: ci
+      include: scope

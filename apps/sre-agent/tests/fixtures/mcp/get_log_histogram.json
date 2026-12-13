@@ -1,0 +1,46 @@
+{
+  "source": "histogramOut, bucketView (archivetools.go:81-98); docs/mcp.md:298",
+  "result": {
+    "hostId": "host_01",
+    "containerId": "14c2529eb4498c5d1ffd6915d05bf58a91bdda796af59f41d480d11c099d0479",
+    "containerName": "api",
+    "from": "2026-11-26T04:00:00Z",
+    "to": "2026-11-26T10:00:00Z",
+    "stepSeconds": 3600,
+    "buckets": [
+      {
+        "start": "2026-11-26T04:00:00Z",
+        "stdout": 120,
+        "stderr": 2
+      },
+      {
+        "start": "2026-11-26T05:00:00Z",
+        "stdout": 130,
+        "stderr": 1
+      },
+      {
+        "start": "2026-11-26T06:00:00Z",
+        "stdout": 410,
+        "stderr": 90
+      },
+      {
+        "start": "2026-11-26T07:00:00Z",
+        "stdout": 140,
+        "stderr": 3
+      },
+      {
+        "start": "2026-11-26T08:00:00Z",
+        "stdout": 150,
+        "stderr": 5
+      },
+      {
+        "start": "2026-11-26T09:00:00Z",
+        "stdout": 160,
+        "stderr": 4
+      }
+    ],
+    "total": 1215,
+    "archiveHorizon": "2026-11-26T09:59:58.700000007Z",
+    "unsearched": []
+  }
+}

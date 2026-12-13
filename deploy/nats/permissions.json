@@ -1,0 +1,104 @@
+{
+  "_comment": "L1-M1-P02. The one source of every NATS grant (L1_DESIGN.md §2 invariant 4). agent_template is the agent scoped signing key's template; L1-M1-I05 copies it verbatim, and {{tag(host)}} is the only template function. users are plain users, by NATS user name. Until L1-M1-X04, deploy/nats/nats-server.conf's users must equal this file rendered for host_01 (TestNATSConfUsersEqualPermissions). Checked by the agent-grants-host-scoped gate (make gates). Read by internal/natsgrants only. (L1-M8-I11) archiver is the archive's reader and the state writer; the state bucket is read by direct get only. (L2-M1-P01) metrics-writer is the metrics stream's reader and the metrics state writer; the metrics state bucket is read by the bucket-wide direct get only.",
+  "agent_template": {
+    "publish": [
+      "obs.telemetry.logs.{{tag(host)}}.>",
+      "obs.telemetry.stats.{{tag(host)}}.>",
+      "obs.telemetry.events.{{tag(host)}}",
+      "obs.telemetry.stream_status.{{tag(host)}}.>",
+      "obs.agent.{{tag(host)}}.heartbeat",
+      "obs.archive.logs.{{tag(host)}}.>",
+      "$JS.API.DIRECT.GET.KV_OBS_ARCHIVE_STATE.$KV.OBS_ARCHIVE_STATE.{{tag(host)}}",
+      "obs.metrics.stats.{{tag(host)}}"
+    ],
+    "subscribe": [
+      "obs.agent.{{tag(host)}}.rpc.>",
+      "_INBOX_agent.{{tag(host)}}.>"
+    ],
+    "responses": { "max": 1, "ttl": "2m" }
+  },
+  "users": {
+    "backend": {
+      "publish": [
+        "obs.agent.*.rpc.>",
+        "$JS.API.INFO",
+        "$JS.API.STREAM.INFO.OBS_LOGS",
+        "$JS.API.STREAM.INFO.OBS_EVENTS",
+        "$JS.API.STREAM.INFO.OBS_ARCHIVE",
+        "$JS.API.STREAM.INFO.OBS_METRICS",
+        "$JS.API.CONSUMER.CREATE.OBS_LOGS.backend-realtime-logs",
+        "$JS.API.CONSUMER.DURABLE.CREATE.OBS_LOGS.backend-realtime-logs",
+        "$JS.API.CONSUMER.INFO.OBS_LOGS.backend-realtime-logs",
+        "$JS.API.CONSUMER.MSG.NEXT.OBS_LOGS.backend-realtime-logs",
+        "$JS.ACK.OBS_LOGS.backend-realtime-logs.>",
+        "$JS.API.CONSUMER.CREATE.OBS_EVENTS.backend-realtime-events",
+        "$JS.API.CONSUMER.DURABLE.CREATE.OBS_EVENTS.backend-realtime-events",
+        "$JS.API.CONSUMER.INFO.OBS_EVENTS.backend-realtime-events",
+        "$JS.API.CONSUMER.MSG.NEXT.OBS_EVENTS.backend-realtime-events",
+        "$JS.ACK.OBS_EVENTS.backend-realtime-events.>",
+        "$JS.API.DIRECT.GET.KV_OBS_ARCHIVE_STATE",
+        "$JS.API.DIRECT.GET.KV_OBS_METRICS_STATE"
+      ],
+      "subscribe": [
+        "obs.telemetry.stats.>",
+        "obs.agent.*.heartbeat",
+        "_INBOX_backend.>"
+      ]
+    },
+    "provisioner": {
+      "_comment": "subscribe obs.agent.*.heartbeat is the read-only measurement grant (MVP-M2-X04 D3; L1_SCOPE.md §3.1.4): scripts/read-agent-heartbeat and the drills read heartbeats as provisioner (tracker S6, settled by L1-M1-I03).",
+      "publish": [
+        "$JS.API.STREAM.INFO.OBS_LOGS",
+        "$JS.API.STREAM.INFO.OBS_EVENTS",
+        "$JS.API.STREAM.CREATE.OBS_LOGS",
+        "$JS.API.STREAM.CREATE.OBS_EVENTS",
+        "$JS.API.STREAM.UPDATE.OBS_LOGS",
+        "$JS.API.STREAM.UPDATE.OBS_EVENTS",
+        "$JS.API.STREAM.INFO.OBS_ARCHIVE",
+        "$JS.API.STREAM.INFO.KV_OBS_ARCHIVE_STATE",
+        "$JS.API.STREAM.CREATE.OBS_ARCHIVE",
+        "$JS.API.STREAM.CREATE.KV_OBS_ARCHIVE_STATE",
+        "$JS.API.STREAM.UPDATE.OBS_ARCHIVE",
+        "$JS.API.STREAM.UPDATE.KV_OBS_ARCHIVE_STATE",
+        "$JS.API.STREAM.INFO.OBS_METRICS",
+        "$JS.API.STREAM.INFO.KV_OBS_METRICS_STATE",
+        "$JS.API.STREAM.CREATE.OBS_METRICS",
+        "$JS.API.STREAM.CREATE.KV_OBS_METRICS_STATE",
+        "$JS.API.STREAM.UPDATE.OBS_METRICS",
+        "$JS.API.STREAM.UPDATE.KV_OBS_METRICS_STATE"
+      ],
+      "subscribe": [
+        "_INBOX_provisioner.>",
+        "obs.agent.*.heartbeat"
+      ]
+    },
+    "archiver": {
+      "_comment": "L1-M8-I11 (🔶22; invariant 7 amended): reads every host's archive only through its own durable log-archiver on OBS_ARCHIVE (the six-token forms of users.backend; logs_consumer.go D5: no filter subject), reads OBS_ARCHIVE's stream info (readiness, expiry detection) and account info (the shared readiness probe, spec D9), and writes each host's OBS_ARCHIVE_STATE document by a JetStream publish. L1-M8-B25 D4: it reads each host's document by the bucket-wide direct get (exact, with a last_by_subj body), once per run, because a document is replaced whole. It never binds the bucket with js.KeyValue.",
+      "publish": [
+        "$JS.API.INFO",
+        "$JS.API.STREAM.INFO.OBS_ARCHIVE",
+        "$JS.API.CONSUMER.CREATE.OBS_ARCHIVE.log-archiver",
+        "$JS.API.CONSUMER.DURABLE.CREATE.OBS_ARCHIVE.log-archiver",
+        "$JS.API.CONSUMER.INFO.OBS_ARCHIVE.log-archiver",
+        "$JS.API.CONSUMER.MSG.NEXT.OBS_ARCHIVE.log-archiver",
+        "$JS.ACK.OBS_ARCHIVE.log-archiver.>",
+        "$KV.OBS_ARCHIVE_STATE.*",
+        "$JS.API.DIRECT.GET.KV_OBS_ARCHIVE_STATE"
+      ],
+      "subscribe": ["_INBOX_archiver.>"]
+    },
+    "metrics-writer": {
+      "_comment": "L2-M1-P01 (L1 🔶23 = L2 🔶8; invariant 7): reads every host's metrics only through its own durable metrics-writer on OBS_METRICS (the six-token forms, so the durable has no filter subject), acks on its ack subject, writes each host's OBS_METRICS_STATE document by a JetStream publish, and reads a host's document by the bucket-wide direct get (exact, with a last_by_subj body) before replacing it whole. Nothing else (L2_SCOPE.md §3.2.3): no account info, no stream info, never js.KeyValue (spec D8).",
+      "publish": [
+        "$JS.API.CONSUMER.CREATE.OBS_METRICS.metrics-writer",
+        "$JS.API.CONSUMER.DURABLE.CREATE.OBS_METRICS.metrics-writer",
+        "$JS.API.CONSUMER.INFO.OBS_METRICS.metrics-writer",
+        "$JS.API.CONSUMER.MSG.NEXT.OBS_METRICS.metrics-writer",
+        "$JS.ACK.OBS_METRICS.metrics-writer.>",
+        "$KV.OBS_METRICS_STATE.*",
+        "$JS.API.DIRECT.GET.KV_OBS_METRICS_STATE"
+      ],
+      "subscribe": ["_INBOX_metrics-writer.>"]
+    }
+  }
+}

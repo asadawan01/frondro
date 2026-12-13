@@ -1,0 +1,11 @@
+# yaml-language-server: $schema=../../schemas/playbook.schema.json
+# A playbook (spec L2-M3-S06 §6.3, D9-D11; provisional, D29): picked by keyword hits.
+apiVersion: sre.investigator/v1
+kind: Playbook
+metadata:
+  name: memory-spike
+symptom: memory-spike
+keywords: [memory, mem, oom, heap, ram, rss, leak, leaking, swap]
+seed: [oom-kill, memory-leak, traffic-burst, noisy-neighbour]
+baselines: [24h, 7d]
+added: {limit: 2, weight: 0.4}

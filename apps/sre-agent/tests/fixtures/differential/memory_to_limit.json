@@ -1,0 +1,688 @@
+{
+  "source": "spec L2-M3-S06 \u00a76.17: S06's test reads over memory_to_limit, scripted before the scenario (\u00a77 gotcha 1); the worker is flat at 120 MiB and 3 % CPU; the api's predecessor was removed 2026-11-20, outside W; reply shapes per tests/fixtures/mcp/*.json and docs/mcp.md:291-299 (tools.go:64-78, logtools.go:64-75)",
+  "replies": [
+    {
+      "tool": "get_container_stats_history",
+      "when": {
+        "container": "87eba76e7f3164534045ba922e7770fb58bbd14ad732bbf5ba6f11cc56989e6e"
+      },
+      "result": {
+        "hostId": "host_01",
+        "containerId": "87eba76e7f3164534045ba922e7770fb58bbd14ad732bbf5ba6f11cc56989e6e",
+        "containerName": "worker",
+        "from": "2026-11-26T08:45:00Z",
+        "to": "2026-11-26T09:45:00Z",
+        "stepSeconds": 60,
+        "coverage": 1,
+        "segments": [
+          {
+            "from": "2026-11-26T08:45:00Z",
+            "to": "2026-11-26T09:45:00Z",
+            "stepSeconds": 10,
+            "tier": "raw",
+            "status": "ok"
+          }
+        ],
+        "cpuPercent": {
+          "latest": 3.0,
+          "min": 3.0,
+          "avg": 3.0,
+          "max": 3.0
+        },
+        "memoryBytes": {
+          "latest": 125829120.0,
+          "min": 125829120.0,
+          "avg": 125829120.0,
+          "max": 125829120.0
+        },
+        "networkRxBytesPerSecond": {
+          "latest": 200.0,
+          "min": 200.0,
+          "avg": 200.0,
+          "max": 200.0
+        },
+        "networkTxBytesPerSecond": {
+          "latest": 100.0,
+          "min": 100.0,
+          "avg": 100.0,
+          "max": 100.0
+        },
+        "memoryLimitBytes": 536870912,
+        "onlineCpus": 2,
+        "unsearched": [],
+        "points": [
+          {
+            "time": "2026-11-26T08:46:00Z",
+            "cpuPercent": 3.0,
+            "cpuPercentMax": 3.0,
+            "memoryBytes": 125829120.0,
+            "memoryBytesMax": 125829120.0,
+            "networkRxBytesPerSecond": 200.0,
+            "networkTxBytesPerSecond": 100.0
+          },
+          {
+            "time": "2026-11-26T08:47:00Z",
+            "cpuPercent": 3.0,
+            "cpuPercentMax": 3.0,
+            "memoryBytes": 125829120.0,
+            "memoryBytesMax": 125829120.0,
+            "networkRxBytesPerSecond": 200.0,
+            "networkTxBytesPerSecond": 100.0
+          },
+          {
+            "time": "2026-11-26T08:48:00Z",
+            "cpuPercent": 3.0,
+            "cpuPercentMax": 3.0,
+            "memoryBytes": 125829120.0,
+            "memoryBytesMax": 125829120.0,
+            "networkRxBytesPerSecond": 200.0,
+            "networkTxBytesPerSecond": 100.0
+          },
+          {
+            "time": "2026-11-26T08:49:00Z",
+            "cpuPercent": 3.0,
+            "cpuPercentMax": 3.0,
+            "memoryBytes": 125829120.0,
+            "memoryBytesMax": 125829120.0,
+            "networkRxBytesPerSecond": 200.0,
+            "networkTxBytesPerSecond": 100.0
+          },
+          {
+            "time": "2026-11-26T08:50:00Z",
+            "cpuPercent": 3.0,
+            "cpuPercentMax": 3.0,
+            "memoryBytes": 125829120.0,
+            "memoryBytesMax": 125829120.0,
+            "networkRxBytesPerSecond": 200.0,
+            "networkTxBytesPerSecond": 100.0
+          },
+          {
+            "time": "2026-11-26T08:51:00Z",
+            "cpuPercent": 3.0,
+            "cpuPercentMax": 3.0,
+            "memoryBytes": 125829120.0,
+            "memoryBytesMax": 125829120.0,
+            "networkRxBytesPerSecond": 200.0,
+            "networkTxBytesPerSecond": 100.0
+          },
+          {
+            "time": "2026-11-26T08:52:00Z",
+            "cpuPercent": 3.0,
+            "cpuPercentMax": 3.0,
+            "memoryBytes": 125829120.0,
+            "memoryBytesMax": 125829120.0,
+            "networkRxBytesPerSecond": 200.0,
+            "networkTxBytesPerSecond": 100.0
+          },
+          {
+            "time": "2026-11-26T08:53:00Z",
+            "cpuPercent": 3.0,
+            "cpuPercentMax": 3.0,
+            "memoryBytes": 125829120.0,
+            "memoryBytesMax": 125829120.0,
+            "networkRxBytesPerSecond": 200.0,
+            "networkTxBytesPerSecond": 100.0
+          },
+          {
+            "time": "2026-11-26T08:54:00Z",
+            "cpuPercent": 3.0,
+            "cpuPercentMax": 3.0,
+            "memoryBytes": 125829120.0,
+            "memoryBytesMax": 125829120.0,
+            "networkRxBytesPerSecond": 200.0,
+            "networkTxBytesPerSecond": 100.0
+          },
+          {
+            "time": "2026-11-26T08:55:00Z",
+            "cpuPercent": 3.0,
+            "cpuPercentMax": 3.0,
+            "memoryBytes": 125829120.0,
+            "memoryBytesMax": 125829120.0,
+            "networkRxBytesPerSecond": 200.0,
+            "networkTxBytesPerSecond": 100.0
+          },
+          {
+            "time": "2026-11-26T08:56:00Z",
+            "cpuPercent": 3.0,
+            "cpuPercentMax": 3.0,
+            "memoryBytes": 125829120.0,
+            "memoryBytesMax": 125829120.0,
+            "networkRxBytesPerSecond": 200.0,
+            "networkTxBytesPerSecond": 100.0
+          },
+          {
+            "time": "2026-11-26T08:57:00Z",
+            "cpuPercent": 3.0,
+            "cpuPercentMax": 3.0,
+            "memoryBytes": 125829120.0,
+            "memoryBytesMax": 125829120.0,
+            "networkRxBytesPerSecond": 200.0,
+            "networkTxBytesPerSecond": 100.0
+          },
+          {
+            "time": "2026-11-26T08:58:00Z",
+            "cpuPercent": 3.0,
+            "cpuPercentMax": 3.0,
+            "memoryBytes": 125829120.0,
+            "memoryBytesMax": 125829120.0,
+            "networkRxBytesPerSecond": 200.0,
+            "networkTxBytesPerSecond": 100.0
+          },
+          {
+            "time": "2026-11-26T08:59:00Z",
+            "cpuPercent": 3.0,
+            "cpuPercentMax": 3.0,
+            "memoryBytes": 125829120.0,
+            "memoryBytesMax": 125829120.0,
+            "networkRxBytesPerSecond": 200.0,
+            "networkTxBytesPerSecond": 100.0
+          },
+          {
+            "time": "2026-11-26T09:00:00Z",
+            "cpuPercent": 3.0,
+            "cpuPercentMax": 3.0,
+            "memoryBytes": 125829120.0,
+            "memoryBytesMax": 125829120.0,
+            "networkRxBytesPerSecond": 200.0,
+            "networkTxBytesPerSecond": 100.0
+          },
+          {
+            "time": "2026-11-26T09:01:00Z",
+            "cpuPercent": 3.0,
+            "cpuPercentMax": 3.0,
+            "memoryBytes": 125829120.0,
+            "memoryBytesMax": 125829120.0,
+            "networkRxBytesPerSecond": 200.0,
+            "networkTxBytesPerSecond": 100.0
+          },
+          {
+            "time": "2026-11-26T09:02:00Z",
+            "cpuPercent": 3.0,
+            "cpuPercentMax": 3.0,
+            "memoryBytes": 125829120.0,
+            "memoryBytesMax": 125829120.0,
+            "networkRxBytesPerSecond": 200.0,
+            "networkTxBytesPerSecond": 100.0
+          },
+          {
+            "time": "2026-11-26T09:03:00Z",
+            "cpuPercent": 3.0,
+            "cpuPercentMax": 3.0,
+            "memoryBytes": 125829120.0,
+            "memoryBytesMax": 125829120.0,
+            "networkRxBytesPerSecond": 200.0,
+            "networkTxBytesPerSecond": 100.0
+          },
+          {
+            "time": "2026-11-26T09:04:00Z",
+            "cpuPercent": 3.0,
+            "cpuPercentMax": 3.0,
+            "memoryBytes": 125829120.0,
+            "memoryBytesMax": 125829120.0,
+            "networkRxBytesPerSecond": 200.0,
+            "networkTxBytesPerSecond": 100.0
+          },
+          {
+            "time": "2026-11-26T09:05:00Z",
+            "cpuPercent": 3.0,
+            "cpuPercentMax": 3.0,
+            "memoryBytes": 125829120.0,
+            "memoryBytesMax": 125829120.0,
+            "networkRxBytesPerSecond": 200.0,
+            "networkTxBytesPerSecond": 100.0
+          },
+          {
+            "time": "2026-11-26T09:06:00Z",
+            "cpuPercent": 3.0,
+            "cpuPercentMax": 3.0,
+            "memoryBytes": 125829120.0,
+            "memoryBytesMax": 125829120.0,
+            "networkRxBytesPerSecond": 200.0,
+            "networkTxBytesPerSecond": 100.0
+          },
+          {
+            "time": "2026-11-26T09:07:00Z",
+            "cpuPercent": 3.0,
+            "cpuPercentMax": 3.0,
+            "memoryBytes": 125829120.0,
+            "memoryBytesMax": 125829120.0,
+            "networkRxBytesPerSecond": 200.0,
+            "networkTxBytesPerSecond": 100.0
+          },
+          {
+            "time": "2026-11-26T09:08:00Z",
+            "cpuPercent": 3.0,
+            "cpuPercentMax": 3.0,
+            "memoryBytes": 125829120.0,
+            "memoryBytesMax": 125829120.0,
+            "networkRxBytesPerSecond": 200.0,
+            "networkTxBytesPerSecond": 100.0
+          },
+          {
+            "time": "2026-11-26T09:09:00Z",
+            "cpuPercent": 3.0,
+            "cpuPercentMax": 3.0,
+            "memoryBytes": 125829120.0,
+            "memoryBytesMax": 125829120.0,
+            "networkRxBytesPerSecond": 200.0,
+            "networkTxBytesPerSecond": 100.0
+          },
+          {
+            "time": "2026-11-26T09:10:00Z",
+            "cpuPercent": 3.0,
+            "cpuPercentMax": 3.0,
+            "memoryBytes": 125829120.0,
+            "memoryBytesMax": 125829120.0,
+            "networkRxBytesPerSecond": 200.0,
+            "networkTxBytesPerSecond": 100.0
+          },
+          {
+            "time": "2026-11-26T09:11:00Z",
+            "cpuPercent": 3.0,
+            "cpuPercentMax": 3.0,
+            "memoryBytes": 125829120.0,
+            "memoryBytesMax": 125829120.0,
+            "networkRxBytesPerSecond": 200.0,
+            "networkTxBytesPerSecond": 100.0
+          },
+          {
+            "time": "2026-11-26T09:12:00Z",
+            "cpuPercent": 3.0,
+            "cpuPercentMax": 3.0,
+            "memoryBytes": 125829120.0,
+            "memoryBytesMax": 125829120.0,
+            "networkRxBytesPerSecond": 200.0,
+            "networkTxBytesPerSecond": 100.0
+          },
+          {
+            "time": "2026-11-26T09:13:00Z",
+            "cpuPercent": 3.0,
+            "cpuPercentMax": 3.0,
+            "memoryBytes": 125829120.0,
+            "memoryBytesMax": 125829120.0,
+            "networkRxBytesPerSecond": 200.0,
+            "networkTxBytesPerSecond": 100.0
+          },
+          {
+            "time": "2026-11-26T09:14:00Z",
+            "cpuPercent": 3.0,
+            "cpuPercentMax": 3.0,
+            "memoryBytes": 125829120.0,
+            "memoryBytesMax": 125829120.0,
+            "networkRxBytesPerSecond": 200.0,
+            "networkTxBytesPerSecond": 100.0
+          },
+          {
+            "time": "2026-11-26T09:15:00Z",
+            "cpuPercent": 3.0,
+            "cpuPercentMax": 3.0,
+            "memoryBytes": 125829120.0,
+            "memoryBytesMax": 125829120.0,
+            "networkRxBytesPerSecond": 200.0,
+            "networkTxBytesPerSecond": 100.0
+          },
+          {
+            "time": "2026-11-26T09:16:00Z",
+            "cpuPercent": 3.0,
+            "cpuPercentMax": 3.0,
+            "memoryBytes": 125829120.0,
+            "memoryBytesMax": 125829120.0,
+            "networkRxBytesPerSecond": 200.0,
+            "networkTxBytesPerSecond": 100.0
+          },
+          {
+            "time": "2026-11-26T09:17:00Z",
+            "cpuPercent": 3.0,
+            "cpuPercentMax": 3.0,
+            "memoryBytes": 125829120.0,
+            "memoryBytesMax": 125829120.0,
+            "networkRxBytesPerSecond": 200.0,
+            "networkTxBytesPerSecond": 100.0
+          },
+          {
+            "time": "2026-11-26T09:18:00Z",
+            "cpuPercent": 3.0,
+            "cpuPercentMax": 3.0,
+            "memoryBytes": 125829120.0,
+            "memoryBytesMax": 125829120.0,
+            "networkRxBytesPerSecond": 200.0,
+            "networkTxBytesPerSecond": 100.0
+          },
+          {
+            "time": "2026-11-26T09:19:00Z",
+            "cpuPercent": 3.0,
+            "cpuPercentMax": 3.0,
+            "memoryBytes": 125829120.0,
+            "memoryBytesMax": 125829120.0,
+            "networkRxBytesPerSecond": 200.0,
+            "networkTxBytesPerSecond": 100.0
+          },
+          {
+            "time": "2026-11-26T09:20:00Z",
+            "cpuPercent": 3.0,
+            "cpuPercentMax": 3.0,
+            "memoryBytes": 125829120.0,
+            "memoryBytesMax": 125829120.0,
+            "networkRxBytesPerSecond": 200.0,
+            "networkTxBytesPerSecond": 100.0
+          },
+          {
+            "time": "2026-11-26T09:21:00Z",
+            "cpuPercent": 3.0,
+            "cpuPercentMax": 3.0,
+            "memoryBytes": 125829120.0,
+            "memoryBytesMax": 125829120.0,
+            "networkRxBytesPerSecond": 200.0,
+            "networkTxBytesPerSecond": 100.0
+          },
+          {
+            "time": "2026-11-26T09:22:00Z",
+            "cpuPercent": 3.0,
+            "cpuPercentMax": 3.0,
+            "memoryBytes": 125829120.0,
+            "memoryBytesMax": 125829120.0,
+            "networkRxBytesPerSecond": 200.0,
+            "networkTxBytesPerSecond": 100.0
+          },
+          {
+            "time": "2026-11-26T09:23:00Z",
+            "cpuPercent": 3.0,
+            "cpuPercentMax": 3.0,
+            "memoryBytes": 125829120.0,
+            "memoryBytesMax": 125829120.0,
+            "networkRxBytesPerSecond": 200.0,
+            "networkTxBytesPerSecond": 100.0
+          },
+          {
+            "time": "2026-11-26T09:24:00Z",
+            "cpuPercent": 3.0,
+            "cpuPercentMax": 3.0,
+            "memoryBytes": 125829120.0,
+            "memoryBytesMax": 125829120.0,
+            "networkRxBytesPerSecond": 200.0,
+            "networkTxBytesPerSecond": 100.0
+          },
+          {
+            "time": "2026-11-26T09:25:00Z",
+            "cpuPercent": 3.0,
+            "cpuPercentMax": 3.0,
+            "memoryBytes": 125829120.0,
+            "memoryBytesMax": 125829120.0,
+            "networkRxBytesPerSecond": 200.0,
+            "networkTxBytesPerSecond": 100.0
+          },
+          {
+            "time": "2026-11-26T09:26:00Z",
+            "cpuPercent": 3.0,
+            "cpuPercentMax": 3.0,
+            "memoryBytes": 125829120.0,
+            "memoryBytesMax": 125829120.0,
+            "networkRxBytesPerSecond": 200.0,
+            "networkTxBytesPerSecond": 100.0
+          },
+          {
+            "time": "2026-11-26T09:27:00Z",
+            "cpuPercent": 3.0,
+            "cpuPercentMax": 3.0,
+            "memoryBytes": 125829120.0,
+            "memoryBytesMax": 125829120.0,
+            "networkRxBytesPerSecond": 200.0,
+            "networkTxBytesPerSecond": 100.0
+          },
+          {
+            "time": "2026-11-26T09:28:00Z",
+            "cpuPercent": 3.0,
+            "cpuPercentMax": 3.0,
+            "memoryBytes": 125829120.0,
+            "memoryBytesMax": 125829120.0,
+            "networkRxBytesPerSecond": 200.0,
+            "networkTxBytesPerSecond": 100.0
+          },
+          {
+            "time": "2026-11-26T09:29:00Z",
+            "cpuPercent": 3.0,
+            "cpuPercentMax": 3.0,
+            "memoryBytes": 125829120.0,
+            "memoryBytesMax": 125829120.0,
+            "networkRxBytesPerSecond": 200.0,
+            "networkTxBytesPerSecond": 100.0
+          },
+          {
+            "time": "2026-11-26T09:30:00Z",
+            "cpuPercent": 3.0,
+            "cpuPercentMax": 3.0,
+            "memoryBytes": 125829120.0,
+            "memoryBytesMax": 125829120.0,
+            "networkRxBytesPerSecond": 200.0,
+            "networkTxBytesPerSecond": 100.0
+          },
+          {
+            "time": "2026-11-26T09:31:00Z",
+            "cpuPercent": 3.0,
+            "cpuPercentMax": 3.0,
+            "memoryBytes": 125829120.0,
+            "memoryBytesMax": 125829120.0,
+            "networkRxBytesPerSecond": 200.0,
+            "networkTxBytesPerSecond": 100.0
+          },
+          {
+            "time": "2026-11-26T09:32:00Z",
+            "cpuPercent": 3.0,
+            "cpuPercentMax": 3.0,
+            "memoryBytes": 125829120.0,
+            "memoryBytesMax": 125829120.0,
+            "networkRxBytesPerSecond": 200.0,
+            "networkTxBytesPerSecond": 100.0
+          },
+          {
+            "time": "2026-11-26T09:33:00Z",
+            "cpuPercent": 3.0,
+            "cpuPercentMax": 3.0,
+            "memoryBytes": 125829120.0,
+            "memoryBytesMax": 125829120.0,
+            "networkRxBytesPerSecond": 200.0,
+            "networkTxBytesPerSecond": 100.0
+          },
+          {
+            "time": "2026-11-26T09:34:00Z",
+            "cpuPercent": 3.0,
+            "cpuPercentMax": 3.0,
+            "memoryBytes": 125829120.0,
+            "memoryBytesMax": 125829120.0,
+            "networkRxBytesPerSecond": 200.0,
+            "networkTxBytesPerSecond": 100.0
+          },
+          {
+            "time": "2026-11-26T09:35:00Z",
+            "cpuPercent": 3.0,
+            "cpuPercentMax": 3.0,
+            "memoryBytes": 125829120.0,
+            "memoryBytesMax": 125829120.0,
+            "networkRxBytesPerSecond": 200.0,
+            "networkTxBytesPerSecond": 100.0
+          },
+          {
+            "time": "2026-11-26T09:36:00Z",
+            "cpuPercent": 3.0,
+            "cpuPercentMax": 3.0,
+            "memoryBytes": 125829120.0,
+            "memoryBytesMax": 125829120.0,
+            "networkRxBytesPerSecond": 200.0,
+            "networkTxBytesPerSecond": 100.0
+          },
+          {
+            "time": "2026-11-26T09:37:00Z",
+            "cpuPercent": 3.0,
+            "cpuPercentMax": 3.0,
+            "memoryBytes": 125829120.0,
+            "memoryBytesMax": 125829120.0,
+            "networkRxBytesPerSecond": 200.0,
+            "networkTxBytesPerSecond": 100.0
+          },
+          {
+            "time": "2026-11-26T09:38:00Z",
+            "cpuPercent": 3.0,
+            "cpuPercentMax": 3.0,
+            "memoryBytes": 125829120.0,
+            "memoryBytesMax": 125829120.0,
+            "networkRxBytesPerSecond": 200.0,
+            "networkTxBytesPerSecond": 100.0
+          },
+          {
+            "time": "2026-11-26T09:39:00Z",
+            "cpuPercent": 3.0,
+            "cpuPercentMax": 3.0,
+            "memoryBytes": 125829120.0,
+            "memoryBytesMax": 125829120.0,
+            "networkRxBytesPerSecond": 200.0,
+            "networkTxBytesPerSecond": 100.0
+          },
+          {
+            "time": "2026-11-26T09:40:00Z",
+            "cpuPercent": 3.0,
+            "cpuPercentMax": 3.0,
+            "memoryBytes": 125829120.0,
+            "memoryBytesMax": 125829120.0,
+            "networkRxBytesPerSecond": 200.0,
+            "networkTxBytesPerSecond": 100.0
+          },
+          {
+            "time": "2026-11-26T09:41:00Z",
+            "cpuPercent": 3.0,
+            "cpuPercentMax": 3.0,
+            "memoryBytes": 125829120.0,
+            "memoryBytesMax": 125829120.0,
+            "networkRxBytesPerSecond": 200.0,
+            "networkTxBytesPerSecond": 100.0
+          },
+          {
+            "time": "2026-11-26T09:42:00Z",
+            "cpuPercent": 3.0,
+            "cpuPercentMax": 3.0,
+            "memoryBytes": 125829120.0,
+            "memoryBytesMax": 125829120.0,
+            "networkRxBytesPerSecond": 200.0,
+            "networkTxBytesPerSecond": 100.0
+          },
+          {
+            "time": "2026-11-26T09:43:00Z",
+            "cpuPercent": 3.0,
+            "cpuPercentMax": 3.0,
+            "memoryBytes": 125829120.0,
+            "memoryBytesMax": 125829120.0,
+            "networkRxBytesPerSecond": 200.0,
+            "networkTxBytesPerSecond": 100.0
+          },
+          {
+            "time": "2026-11-26T09:44:00Z",
+            "cpuPercent": 3.0,
+            "cpuPercentMax": 3.0,
+            "memoryBytes": 125829120.0,
+            "memoryBytesMax": 125829120.0,
+            "networkRxBytesPerSecond": 200.0,
+            "networkTxBytesPerSecond": 100.0
+          },
+          {
+            "time": "2026-11-26T09:45:00Z",
+            "cpuPercent": 3.0,
+            "cpuPercentMax": 3.0,
+            "memoryBytes": 125829120.0,
+            "memoryBytesMax": 125829120.0,
+            "networkRxBytesPerSecond": 200.0,
+            "networkTxBytesPerSecond": 100.0
+          }
+        ]
+      }
+    },
+    {
+      "tool": "list_containers",
+      "when": {
+        "host": "host_01",
+        "include_removed": true
+      },
+      "result": {
+        "hosts": [
+          {
+            "hostId": "host_01",
+            "name": "edge-1",
+            "description": "the edge host",
+            "status": "online",
+            "reasons": [],
+            "lastSeenAt": "2026-11-26T11:59:58Z",
+            "agentId": "agent-01",
+            "agentVersion": "1.4.0",
+            "clockOffsetMs": 3,
+            "containers": [
+              {
+                "containerId": "14c2529eb4498c5d1ffd6915d05bf58a91bdda796af59f41d480d11c099d0479",
+                "name": "api",
+                "image": "api:1.2",
+                "state": "running",
+                "status": "Up 6 days",
+                "createdAt": "2026-11-20T07:59:58Z"
+              },
+              {
+                "containerId": "87eba76e7f3164534045ba922e7770fb58bbd14ad732bbf5ba6f11cc56989e6e",
+                "name": "worker",
+                "image": "worker:1.2",
+                "state": "running",
+                "status": "Up 6 days",
+                "createdAt": "2026-11-20T07:59:58Z"
+              }
+            ],
+            "removed": [
+              {
+                "containerId": "d399067903e5fe9b002728c17a49bb31c57d01405748ecbbd4b7d3564f6e3d8c",
+                "name": "api",
+                "image": "api:1.1",
+                "composeProject": "shop",
+                "composeService": "api",
+                "firstArchivedAt": "2026-11-13T08:00:00Z",
+                "lastArchivedAt": "2026-11-20T07:58:59Z",
+                "removedAt": "2026-11-20T07:59:00Z"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "tool": "search_container_logs",
+      "when": {
+        "query": "out of memory"
+      },
+      "result": {
+        "hostId": "host_01",
+        "containerId": "14c2529eb4498c5d1ffd6915d05bf58a91bdda796af59f41d480d11c099d0479",
+        "containerName": "api",
+        "matches": [],
+        "omitted": 0,
+        "scanned": 0,
+        "truncated": false,
+        "unsearched": [],
+        "source": "archive",
+        "archive": "archived",
+        "totalMatches": 0
+      }
+    },
+    {
+      "tool": "search_container_logs",
+      "when": {
+        "query": "outofmemory"
+      },
+      "result": {
+        "hostId": "host_01",
+        "containerId": "14c2529eb4498c5d1ffd6915d05bf58a91bdda796af59f41d480d11c099d0479",
+        "containerName": "api",
+        "matches": [],
+        "omitted": 0,
+        "scanned": 0,
+        "truncated": false,
+        "unsearched": [],
+        "source": "archive",
+        "archive": "archived",
+        "totalMatches": 0
+      }
+    }
+  ]
+}

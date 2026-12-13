@@ -1,0 +1,13 @@
+{
+  "source": "toolError text `<code>: <message>` (apps/backend/internal/mcp/errors.go:15-37, :47-85); docs/mcp.md:397-415",
+  "errors": {
+    "busy": "the host's agent is busy with other log or stats reads; try again shortly",
+    "metrics_disabled": "this container has no recorded metrics history on this host; get_container_stats still reads the agent's last 5 minutes of a running container",
+    "metrics_unavailable": "the metrics history cannot be read right now; get_container_stats still reads the agent's last 5 minutes of a running container",
+    "archive_disabled": "this container's logs are not archived, or the archive is off; get_container_logs and search_container_logs without before, after or since still read its newest lines from the agent",
+    "archive_unavailable": "the log archive cannot be read right now; get_container_logs and search_container_logs without before, after or since still read the newest lines from the agent",
+    "host_unavailable": "the host's agent did not answer: host host_02 is offline",
+    "container_not_found": "no container you may view matches",
+    "invalid_arguments": "since must be before until"
+  }
+}

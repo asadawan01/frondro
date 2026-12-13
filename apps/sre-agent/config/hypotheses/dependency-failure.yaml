@@ -1,0 +1,14 @@
+# yaml-language-server: $schema=../../schemas/hypothesis.schema.json
+# A failure mode (spec L2-M3-S06 §6.2; provisional, D29): something it calls fails or is slow.
+apiVersion: sre.investigator/v1
+kind: Hypothesis
+metadata:
+  name: dependency-failure
+  title: "A dependency is failing or timing out"
+applies_to: [error-burst]
+predicts: [logs.error_burst, logs.new_template]
+tests:
+  - {use: logs.timeouts, cost: 2}
+weights: {strong: 2.0, moderate: 1.0, weak: 0.4}
+strengths: {logs.new_template: strong, logs.timeouts: strong}
+blind_spots: [dependency.health]

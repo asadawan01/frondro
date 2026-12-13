@@ -1,0 +1,871 @@
+/* Screen-level styles for the core flow: sign-in, host, container, logs, stats. */
+
+/* ================= Sign in (L2-M3-W10: v0's opaque card on the plain grouped plane, D4–D6) ================= */
+.login {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: 100%;
+  padding: var(--s-6);
+  overflow: auto;
+  background: var(--bg-grouped);
+}
+.login__card {
+  width: min(380px, 100%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 28px;
+  border: 1px solid var(--separator-strong);
+  border-radius: var(--r-xl);
+  background: var(--bg-window);
+  box-shadow: 0 2px 6px var(--shadow);
+  animation: sheet-in var(--t-slow) var(--ease-out) both;
+}
+.login__card.is-shaking {
+  animation: shake 0.5s var(--ease-in-out);
+}
+.login__title {
+  margin-top: var(--s-5);
+  text-align: center;
+}
+.login__title h1 {
+  font-size: var(--text-title3);
+  font-weight: 700;
+}
+.login__form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: 100%;
+  margin-top: var(--s-5);
+}
+/* Two fields sharing one rounded outline, split by a hairline. Each input draws its own inset focus ring
+   (base.css's :focus-visible outline), so the field that has focus is the one that shows it (D5). */
+.login__fields {
+  border: 1px solid var(--separator-strong);
+  border-radius: var(--r-md);
+  background: var(--composer);
+  overflow: hidden;
+}
+.login__fields.is-invalid {
+  border-color: var(--red-text);
+}
+.login__fields input {
+  display: block;
+  width: 100%;
+  height: 42px;
+  padding: 0 14px;
+  border: 0;
+  background: transparent;
+  font-size: var(--text-headline);
+}
+.login__fields input:focus-visible {
+  outline-offset: -2px;
+}
+.login__fields input + input {
+  border-top: 1px solid var(--separator);
+}
+.login__fields input::placeholder {
+  color: var(--label-3);
+}
+.login__error:empty {
+  display: none;
+}
+.login__error {
+  color: var(--red-text);
+  font-size: var(--text-footnote);
+  text-align: center;
+}
+.login__divider {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  width: 100%;
+  margin: var(--s-4) 0;
+  color: var(--label-3);
+  font-size: var(--text-footnote);
+}
+.login__divider::before,
+.login__divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--separator);
+}
+.login__hint {
+  margin-top: var(--s-5);
+  padding: var(--s-3);
+  width: 100%;
+  border-radius: var(--r-md);
+  background: var(--fill-4);
+  color: var(--label-2);
+  font-size: var(--text-footnote);
+  text-align: center;
+}
+.login__hint button {
+  color: var(--accent-text);
+  font-weight: 500;
+}
+.login__hint button:hover {
+  text-decoration: underline;
+}
+.login__foot {
+  position: absolute;
+  bottom: var(--s-4);
+  left: 0;
+  right: 0;
+  text-align: center;
+  color: var(--label-3);
+  font-size: var(--text-caption);
+}
+
+/* ================= Container header ================= */
+/* L2-M3-W11 D23: after v0's .container-head — the 24 px gutter, a mono name, the id as a copy chip. */
+.chead {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  padding: var(--s-4) var(--s-6) var(--s-3);
+  border-bottom: 1px solid var(--separator);
+  flex: none;
+}
+.chead > .col {
+  gap: var(--s-1);
+}
+.chead h1 {
+  font-family: var(--font-mono);
+  font-size: var(--text-title2);
+  font-weight: 600; /* v0 650 on mono → 600 (D-328) */
+  letter-spacing: -0.03em;
+  line-height: 1.2;
+  font-feature-settings: "liga" 0, "calt" 0;
+}
+.chead__meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--label-2);
+  font-size: var(--text-footnote);
+  min-width: 0;
+}
+.chead__meta > .t-truncate:first-child {
+  font-family: var(--font-mono);
+  color: var(--body-ink);
+}
+.chead__meta .sep {
+  color: var(--label-4);
+}
+.chead__id {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 6px;
+  margin: 0;
+  border: 1px solid var(--separator-strong);
+  border-radius: var(--r-xs);
+  background: var(--panel);
+  color: var(--body-ink);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  line-height: 1.4;
+  transition: border-color var(--t-fast) var(--ease-out);
+}
+.chead__id:hover {
+  border-color: var(--accent-text);
+}
+
+/* ================= Stats strip ================= */
+.stats {
+  /* HOTFIX stats-strip-narrow-pane: the strip's own width picks its layout (below), not the
+     window's — the resizable sidebar (L1-M5-W07) takes a varying share of the window. */
+  container: stats / inline-size;
+  /* L1-M5-W12 D5: the strip stacks above the log toolbar (.segmented__item is z-index 1, later in
+     the tree) so a sparkline tooltip paints over it in every engine. */
+  position: relative;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border-bottom: 1px solid var(--separator);
+  flex: none;
+}
+/* L1-M5-W13 D18: the window fetch's caption spans the strip, below the four tiles. */
+.stats__note {
+  grid-column: 1 / -1;
+  padding: 0 var(--s-4) 6px;
+}
+.stat {
+  display: grid;
+  /* HOTFIX stats-strip-narrow-pane: was minmax(40px, 1fr), which pushed a narrow tile into its
+     neighbour; the sparkline now takes only what the value leaves. */
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: end;
+  /* HOTFIX stats-strip-narrow-pane: rows packed, not stretched, so a tile with no foot (CPU while
+     the roadmap is off) keeps its label and value level with its neighbours'. */
+  align-content: space-between;
+  column-gap: var(--s-3);
+  padding: 10px var(--s-4) 8px;
+  min-width: 0;
+}
+.stat > .chart {
+  justify-self: end;
+  width: 100%;
+  max-width: 150px;
+}
+.stat + .stat {
+  border-left: 1px solid var(--separator);
+}
+.stat__label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--label-2);
+  font-size: var(--text-caption);
+  font-weight: 500;
+}
+.stat__label svg {
+  width: 12px;
+  height: 12px;
+}
+.stat__value {
+  font-size: var(--text-title3);
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+.stat__value small {
+  font-size: var(--text-footnote);
+  font-weight: 400;
+  color: var(--label-2);
+  letter-spacing: 0;
+}
+.stat__foot {
+  grid-column: 1 / -1;
+  margin-top: 6px;
+  min-height: 4px;
+}
+.stat.is-idle .stat__value {
+  color: var(--label-3);
+}
+/* HOTFIX stats-strip-narrow-pane: four across needs about 4 × (32 px padding + 130 px of the
+   widest value + 12 px gap + a 45 px sparkline); below that, two by two. */
+@container stats (max-width: 880px) {
+  .stat {
+    grid-column: span 2;
+  }
+  .stat:nth-child(3) {
+    border-left: 0;
+  }
+  .stat:nth-child(n + 3) {
+    border-top: 1px solid var(--separator);
+  }
+}
+/* Too narrow for a sparkline beside the value even two by two: the value and its foot stay. */
+@container stats (max-width: 440px) {
+  .stat > .chart {
+    display: none;
+  }
+}
+
+/* ================= Log pane ================= */
+.logpane {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  outline: none;
+}
+.logbar {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  padding: var(--s-2) var(--s-6); /* v0 .log-toolbar: the page's 24 px gutter (L2-M3-W11 D24) */
+  border-bottom: 1px solid var(--separator);
+  background: var(--bg-window);
+  flex: none;
+  flex-wrap: wrap;
+}
+/* L2-M3-W11 D9: W08's Banner strips, aligned with the pane's gutter, ruled off like v0's .log-banner. */
+.logpane > .banner {
+  padding-left: var(--s-6);
+  border-bottom: 1px solid var(--separator);
+}
+.logpane__body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  background: var(--bg-log);
+}
+.logscroll {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  overflow-anchor: none;
+  padding: 4px 0;
+  font-family: var(--font-mono);
+  font-size: var(--log-font);
+  font-feature-settings: "liga" 0, "calt" 0;
+  color: var(--log-text);
+  contain: strict;
+}
+.lrow {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: flex;
+  align-items: baseline;
+  width: max-content;
+  min-width: 100%;
+  padding-right: var(--s-6);
+  line-height: var(--log-row-h);
+  white-space: pre;
+  tab-size: 4;
+  border-left: 3px solid transparent;
+  cursor: default;
+  /* L1-M5-W09 (🔶16) D3: the entry hairline, inside the fixed pitch: an inset shadow sits above every background and adds no height */
+  box-shadow: inset 0 -1px 0 var(--log-row-rule);
+}
+.logscroll.is-wrap .lrow {
+  width: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding-block: var(--log-wrap-pad); /* D3: wrapped entries are measured, so padding costs the correction nothing */
+}
+/* L1-M5-W09 D2, D5: the shade is the background colour; hover, wash and selection are image layers above it, so none of them removes it */
+.lrow.is-shaded {
+  background-color: var(--log-row-shade);
+}
+.lrow:hover {
+  background-image: linear-gradient(var(--log-hover), var(--log-hover));
+}
+.lrow__time {
+  flex: none;
+  padding: 0 var(--s-3) 0 21px; /* 21 px plus the 3 px level bar: v0's 24 px gutter (L2-M3-W11 D24) */
+  color: var(--log-time); /* HOTFIX log-time-colour: was --label-2 (L1-M5-W09 D6); the date keeps the dimmer ink */
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+.lrow__date {
+  color: var(--log-dim); /* L1-M5-W09 D6: the date is dimmer than the time */
+}
+.lrow__tag {
+  flex: none;
+  width: 46px;
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0;
+  /* L1-M5-W08 (🔶16): the stream is a neutral word, never a severity cue. */
+  color: var(--label-2);
+  user-select: none;
+}
+.lrow__time + .lrow__tag,
+.lrow__src + .lrow__tag {
+  margin-left: 0;
+}
+.lrow > .lrow__tag:first-child {
+  padding-left: 21px;
+  width: 67px;
+}
+/* MVP-M6-W16 (🔶11): severity's non-colour cue; a fixed slot on every row keeps messages aligned (D4). */
+.lrow__sev {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  width: 16px;
+  height: var(--log-row-h);
+  user-select: none;
+}
+.lrow__sev svg {
+  width: 11px;
+  height: 11px;
+  stroke-width: 2.4;
+}
+.lrow__sev--error {
+  color: var(--log-level-error);
+}
+.lrow__sev--warn {
+  color: var(--log-level-warn);
+}
+.lrow__src {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: 92px;
+  padding-right: var(--s-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--label-2);
+  font-family: var(--font-ui);
+  font-size: var(--text-caption);
+  font-weight: 500;
+  user-select: none;
+}
+.lrow__src .dot {
+  width: 7px;
+  height: 7px;
+  transform: translateY(-0.5px);
+}
+.lrow__msg {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+/* L1-M5-W08 (🔶16): the parsed level, never the stream, drives the row's cue. */
+/* L1-M5-W09 D5: the wash and its hover are image layers, so an error run stays striped beneath them. */
+.lrow[data-level="error"] {
+  border-left-color: var(--log-error-bar);
+  background-image: linear-gradient(var(--log-error-wash), var(--log-error-wash));
+}
+.lrow[data-level="error"]:hover {
+  background-image: linear-gradient(color-mix(in srgb, var(--log-error-wash) 60%, var(--log-hover)), color-mix(in srgb, var(--log-error-wash) 60%, var(--log-hover)));
+}
+.lrow[data-level="warn"] {
+  border-left-color: var(--log-warn-bar);
+}
+.lrow[data-level="debug"] .lrow__msg {
+  color: var(--log-debug-text);
+}
+/* L2-M3-W11 D7: trace reads its own role (today equal to debug's); the level word still tints lv-debug. */
+.lrow[data-level="trace"] .lrow__msg {
+  color: var(--level-trace);
+}
+.lrow.is-selected,
+.lrow.is-selected:hover {
+  background-image: linear-gradient(var(--accent-wash-strong), var(--accent-wash-strong));
+}
+.lv-error {
+  color: var(--log-level-error);
+  font-weight: 600;
+}
+.lv-warn {
+  color: var(--log-level-warn);
+  font-weight: 600;
+}
+.lv-info {
+  color: var(--log-level-info);
+}
+.lv-debug {
+  color: var(--log-level-debug);
+}
+/* L1-M5-W10 (🔶17): a URL in the message keeps the message's ink (base.css `a { color: inherit }`),
+   underlined, and takes the accent text colour on hover (D8). No font, size, weight, line-height,
+   padding, margin, border or display, so the pitch holds (D-124). */
+.lrow__link {
+  text-decoration: underline;
+  cursor: pointer;
+}
+.lrow__link:hover {
+  color: var(--accent-text);
+}
+.hit {
+  border-radius: 2px;
+  background: var(--log-match);
+  box-shadow: 0 0 0 1px var(--log-match);
+}
+.hit--active {
+  background: var(--log-match-active);
+  box-shadow: 0 0 0 1px var(--log-match-active);
+  color: var(--log-match-active-text); /* L2-M3-W11 D5 */
+}
+
+/* Marker rows: a hairline with a pill, the way a chat shows "new messages". */
+.lmark {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  width: 100%;
+  min-width: 100%;
+  padding: 0 var(--s-6);
+  font-family: var(--font-ui);
+}
+.lmark::before,
+.lmark::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--separator-strong);
+}
+/* L2-M3-W11 D8: v0's bordered marker chip. The border is an inset shadow, so the pill stays 16 px
+   inside a 19 px compact marker (W11-V1). */
+.lmark__pill {
+  position: sticky;
+  left: var(--s-6);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 8px;
+  border-radius: var(--r-xs);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 16px;
+  color: var(--label-2);
+  background: var(--canvas);
+  box-shadow: inset 0 0 0 1px var(--separator-strong);
+  white-space: nowrap;
+}
+.lmark__pill svg {
+  width: 10px;
+  height: 10px;
+  stroke-width: 2.6;
+}
+.lmark--warn .lmark__pill {
+  background: var(--orange-wash);
+  color: var(--orange-text);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--orange-fill) 45%, transparent);
+}
+.lmark--warn::before,
+.lmark--warn::after {
+  background: color-mix(in srgb, var(--orange-fill) 45%, transparent);
+}
+.lmark--info .lmark__pill {
+  background: var(--accent-wash);
+  color: var(--accent-text);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 40%, transparent);
+}
+.lmark--info::before,
+.lmark--info::after {
+  background: color-mix(in srgb, var(--accent) 40%, transparent);
+}
+
+.logpane__empty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--label-3);
+  pointer-events: none;
+}
+.jump {
+  position: absolute;
+  left: 50%;
+  bottom: var(--s-4);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 14px 0 10px;
+  border: 1px solid transparent;
+  border-radius: var(--r-pill);
+  /* L2-M3-W11 D13: v0's .jump-pill, the primary fill with its ink (P5) and v0's shadow */
+  background: var(--accent-fill);
+  color: var(--label-on-accent);
+  font-weight: 600;
+  font-size: var(--text-footnote);
+  box-shadow: 0 4px 14px var(--shadow);
+  transform: translateX(-50%);
+  animation: jump-in var(--t-med) var(--ease-spring) both;
+  transition: filter var(--t-fast) var(--ease-out);
+}
+/* As .btn--primary:hover: the same fill, a touch brighter. */
+.jump:hover {
+  background: var(--accent-fill);
+  filter: brightness(1.08);
+}
+.jump svg {
+  width: 14px;
+  height: 14px;
+  stroke-width: 2.6;
+}
+@keyframes jump-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 10px) scale(0.94);
+  }
+}
+.logstatus {
+  display: flex;
+  align-items: center;
+  gap: var(--s-4);
+  height: 28px;
+  padding: 0 var(--s-6) 0 var(--s-5); /* the .conn pill's own inset brings its word to the 24 px gutter (L2-M3-W11 D24) */
+  border-top: 1px solid var(--separator);
+  background: var(--bg-window);
+  color: var(--label-2);
+  font-size: var(--text-caption);
+  white-space: nowrap;
+  overflow: hidden;
+  flex: none;
+}
+.logstatus .conn {
+  height: 20px;
+  background: transparent;
+}
+.logstatus .conn--warn {
+  background: var(--orange-wash);
+}
+.logstatus .conn--error {
+  background: var(--red-wash);
+}
+.logstatus .btn--link {
+  font-size: var(--text-caption);
+}
+.logstatus__warn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--orange-text);
+}
+.logstatus__warn svg {
+  width: 11px;
+  height: 11px;
+}
+.logstatus__buffer {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.logstatus__keys {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--label-3);
+}
+.logstatus__keys kbd {
+  height: 15px;
+  min-width: 15px;
+  font-size: 9.5px;
+}
+@media (max-width: 1180px) {
+  .logstatus__keys {
+    display: none;
+  }
+}
+
+/* ================= Tab bodies ================= */
+.tabbody {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  background: var(--bg-window); /* v0's surface plane, as .page (L2-M3-W10 D3) */
+}
+/* L2-M3-W11 D16: v0's container body, left-aligned at the shared page frame's 1200 px (as .page__inner). */
+.tabbody__inner {
+  max-width: 1200px;
+  margin: 0;
+  padding: var(--s-5) var(--s-6) var(--s-10);
+}
+/* L2-M3-W11 D25: after v0's .chart-card; the cards stay stacked, one per row (D10). */
+.chartcard {
+  padding: 14px var(--s-4) var(--s-3);
+}
+.chartcard__head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-3);
+  margin-bottom: var(--s-2);
+}
+.chartcard__head .stat__label {
+  font-size: var(--text-body);
+  font-weight: 700;
+  color: var(--label-1);
+}
+.chartcard__value {
+  font-family: var(--font-mono);
+  font-size: var(--text-title2);
+  font-weight: 600; /* v0 650 on mono → 600 (D-328) */
+  letter-spacing: -0.04em;
+  line-height: 1.1;
+  margin-bottom: var(--s-2);
+  font-variant-numeric: tabular-nums;
+}
+.chartcard__value small {
+  font-size: var(--text-footnote);
+  font-weight: 400;
+  color: var(--label-2);
+  letter-spacing: 0;
+}
+/* L2-M3-W11 D16: v0's kit .kv. */
+.kv {
+  display: grid;
+  grid-template-columns: minmax(120px, 180px) minmax(0, 1fr);
+}
+.kv dt,
+.kv dd {
+  padding: var(--s-2) var(--s-4);
+  border-top: 1px solid var(--separator);
+  min-width: 0;
+}
+.kv dt:first-of-type,
+.kv dt:first-of-type + dd {
+  border-top: 0;
+}
+.kv dt {
+  color: var(--label-2);
+}
+.kv dd {
+  color: var(--label-1);
+  overflow-wrap: anywhere;
+}
+
+/* ================= Stats header and history captions (L2-M3-W11) ================= */
+/* D25: v0's .stats-head; flex-start keeps the range menu top-right when a caption panel grows. */
+.statshead {
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: var(--s-2) var(--s-3);
+}
+.statshead h2 {
+  font-size: var(--text-headline);
+  font-weight: 700;
+}
+/* D15: the history caption by its state. loading, empty and partial stay the quiet caption line;
+   Not recorded is a dashed quiet panel (v0 .hint-panel); a failed read is v0's .error-card. The
+   words carry every state; the edge colour is an extra. */
+.stats-caption[data-state="not-recorded"] {
+  margin-top: var(--s-3);
+  max-width: 520px;
+  padding: var(--s-3) var(--s-4);
+  border: 1px dashed var(--separator-strong);
+  border-radius: var(--r-lg);
+  color: var(--label-2);
+  font-size: var(--text-footnote);
+}
+.stats-caption[data-state="not-recorded"] strong {
+  color: var(--label-1);
+  font-weight: 600;
+}
+.stats-caption:is([data-state="unavailable"], [data-state="busy"], [data-state="invalid"], [data-state="host-not-found"], [data-state="denied"]) {
+  margin-top: var(--s-3);
+  max-width: 520px;
+  padding: var(--s-3) var(--s-4);
+  border: 1px solid var(--separator-strong);
+  border-inline-start: 3px solid var(--red-text);
+  border-radius: var(--r-lg);
+  background: var(--bg-elevated);
+  color: var(--body-ink);
+  font-size: var(--text-footnote);
+}
+
+/* ================= Terminal (later) ================= */
+/* Roadmap; raw colour exempt by selector (L2-M3-W11 D4). */
+.term {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: #141416;
+  color: #e8e8ed;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+.term__scroll {
+  flex: 1;
+  overflow-y: auto;
+  padding: var(--s-3) var(--s-4);
+  white-space: pre-wrap;
+}
+.term__prompt {
+  color: #30d158;
+}
+.term__dim {
+  color: #77777c;
+}
+.term__input {
+  display: flex;
+  gap: var(--s-2);
+  padding: 0 var(--s-4) var(--s-3);
+}
+.term__input input {
+  flex: 1;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  caret-color: #30d158;
+}
+
+/* ================= Combined view ================= */
+.chips {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px var(--s-3);
+  border-bottom: 1px solid var(--separator);
+  flex-wrap: wrap;
+  flex: none;
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 4px 0 9px;
+  border-radius: var(--r-pill);
+  background: var(--fill-3);
+  font-size: var(--text-footnote);
+  font-weight: 500;
+  animation: pop-in var(--t-med) var(--ease-spring) both;
+}
+.chip .dot {
+  width: 7px;
+  height: 7px;
+}
+.chip small {
+  color: var(--label-2);
+  font-weight: 400;
+}
+.chip button {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  color: var(--label-2);
+}
+.chip button:hover {
+  background: var(--fill-1);
+  color: var(--label-1);
+}
+.chip button svg {
+  width: 10px;
+  height: 10px;
+  stroke-width: 3;
+}
+
+/* ================= Host summary ================= */
+.hosthead {
+  display: flex;
+  align-items: center;
+  gap: var(--s-4);
+  margin-bottom: var(--s-6);
+}
+.hosthead h1 {
+  letter-spacing: -0.025em;
+  line-height: 1.2;
+}
+.statebar {
+  display: flex;
+  gap: 2px;
+  height: 6px;
+  border-radius: var(--r-pill);
+  overflow: hidden;
+}
+.statebar i {
+  display: block;
+  min-width: 4px;
+  border-radius: 1px;
+}
+
+/* ================= Quiet states and the host error (L2-M3-W10) ================= */
+/* v0's .hint-panel: the Overview's empty fleet and the host page's containers hint (D20). */
+.hint-panel {
+  display: grid;
+  justify-items: center;
+  gap: var(--s-2);
+  padding: 40px var(--s-6);
+  border: 1px dashed var(--separator-strong);
+  border-radius: var(--r-lg);
+  color: var(--label-2);
+  text-align: center;
+}
+/* The host route's boundary: Empty's icon in v0's danger role; the title words carry the state (D9). */
+.host-error .empty > svg {
+  color: var(--red-text);
+}

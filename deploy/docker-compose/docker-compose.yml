@@ -1,0 +1,798 @@
+# Local compose stack for the MVP (MVP-M1-I02).
+#
+#   make up     bootstraps HOSTCTL_STATE_DIR (`hostctl init`, `add -exist-ok host_01`, `pki`), starts nats and provisions the JetStream streams, then rebuilds every image and starts centrifugo + backend + agent + web, waiting until each is healthy (agent: running)
+#   make down   stops every profile's containers; the nats-data volume is kept (see "Operator mode" below)
+#   make logs   follows every profile's logs
+#   make gates  validates this file against .env.example with all profiles
+#
+# Profiles (L1-M1-I07): `COMPOSE_PROFILES=multihost make up` (process env or .env) adds agent_02, a
+# second agent as host_02 on the same Docker daemon; `make up` first registers it with
+# `hostctl add -exist-ok host_02`. The default `make up` runs one agent and removes a leftover
+# agent_02. host_02 then stays registered in HOSTCTL_STATE_DIR (it lists, unavailable, on the default
+# stack) until `make down` plus deleting <HOSTCTL_STATE_DIR>/registry/ re-seeds the registry, or
+# `hostctl remove` (L1-M3-I09) (spec L1-M1-I07 D1). `COMPOSE_PROFILES=sre make up` adds sre-agent
+# (L2-M3-I02), off by default; profiles combine (`COMPOSE_PROFILES=multihost,sre`); the default
+# `make up` removes a leftover sre-agent, keeping its volume.
+#
+# The Makefile always passes --env-file (the repository-root .env for up/down/logs), so
+# this directory never holds a .env of its own. Secrets are mapped per service through
+# explicit `environment:` entries and are never defaulted; there is no env_file (spec D5). There is
+# no optional secret in a default-profile service: every env secret there is `:?` (MCP tokens have no
+# key since L1 🔶21; spec L1-M7-B21). A service under an off-by-default profile carries no `:?`,
+# because compose interpolates the whole file whatever profiles are active and a required key there
+# would break every default `make up` (spec L2-M3-I02 D3). Its one env secret, OPENAI_API_KEY,
+# defaults to empty and reaches sre-agent only.
+# There are four file secrets, each minted once by `hostctl init` and bound as a single read-only file:
+# the log store's Basic Auth password, <HOSTCTL_STATE_DIR>/secrets/logstore_password, which reaches
+# logstore, archiver and backend only (spec L1-M8-I12 D4, D5; the backend's history reads, L1-M9-B26),
+# and the store's delete key, <HOSTCTL_STATE_DIR>/secrets/logstore_delete_key, which reaches logstore and
+# backend only, never archiver (the admin history delete, spec L1-M9-B28 D4); the metric stores' Basic
+# Auth password, <HOSTCTL_STATE_DIR>/secrets/metricstore_password, and their delete/force-merge key,
+# <HOSTCTL_STATE_DIR>/secrets/metricstore_delete_key, each of which reaches metricstore,
+# metricstore_rollup, metrics-writer and (from L2-M2-B05) backend only (spec L2-M1-I01 D4, D9).
+# metrics-writer.creds reaches metrics-writer only.
+# Published ports: backend (8080) binds 127.0.0.1 only. nats (4222) binds NATS_PUBLISH_ADDR (default
+# 127.0.0.1; `make up` refuses 0.0.0.0 and IPv6), never PUBLISH_ADDR, so remote agents reach it over
+# TLS with their own .creds (L1_SCOPE.md §3.1.1, 🔶3; spec L1-M1-I06). web (3000) and centrifugo
+# (8000) bind PUBLISH_ADDR (default 127.0.0.1), one shared host IP (MVP_SCOPE.md §3.6, 🔶8; spec
+# MVP-M5-I04). The NATS monitoring port 8222 stays unpublished.
+#
+# NATS requires TLS on 4222 (L1-M1-X03): every NATS_URL here is a literal tls:// list, and the dev
+# PKI from `hostctl pki` reaches only its consumers as single read-only files (server.crt and
+# server.key to nats, ca.crt to each client; never ca.key, pki/ or the state directory). Start with
+# `make up`: it bootstraps the state directory first and hands compose the absolute
+# HOSTCTL_STATE_DIR. A bare `docker compose up` falls back to the repository's .hostctl and fails
+# loudly if a file is missing.
+#
+# Operator mode (L1-M1-X04): nats loads `hostctl init`'s nats/operator.conf beside its conf and
+# holds no user or password. Each identity's .creds (`hostctl init`: backend, provisioner;
+# `hostctl add <id>`: agent-<id>) reaches only its own service, as a single read-only file at that
+# service's NATS_CREDS_FILE; provisioner.creds and operator/ reach no container (the provisioner
+# runs on the host). The backend reads the host registry through the registry/ directory bind,
+# the one directory bind. `make down` keeps nats-data: a volume from before operator mode keeps
+# its old global-account streams on disk, unused; after `make down`,
+# `docker volume rm docker-observability_nats-data` reclaims them. `make down` keeps mcp-tokens as
+# it keeps nats-data, and `docker volume rm docker-observability_mcp-tokens` deletes every MCP
+# token record (spec L1-M7-B21 D11).
+#
+# Log archive (L1-M8-I12; L1_SCOPE.md §3.4.18, 🔶22): logstore is the pinned VictoriaLogs on the named
+# volume logstore-data, with no published port, on the internal network logstore, which only it,
+# archiver and backend join (no egress, no route from web, centrifugo or the agents). backend reads
+# history from it and never waits for it: no depends_on, so a store outage never stops the backend
+# (spec L1-M9-B26 D14). archiver runs /archiver from
+# the backend's image with its own archiver.creds. `make up` validates the LOGSTORE_* settings
+# (`hostctl init`), passes the one disk flag it derives as LOGSTORE_DISK_FLAG/_VALUE, and runs
+# `make disk-check` last; a bare `docker compose up` skips both (a size then reads decimal). `make down`
+# keeps logstore-data; after `make down`, `docker volume rm docker-observability_logstore-data` deletes
+# the whole archive. Neither service has a restart policy, like every central service (spec R4).
+#
+# Metrics history (L2-M1-I01; L2_SCOPE.md §3.1.6, 🔶8): metricstore (the raw tier) and
+# metricstore_rollup (the rollup tier) are the pinned open-source single-node VictoriaMetrics, each on
+# its own named volume, with no published port, on the internal network metricstore, which only they,
+# metrics-writer and backend join. metrics-writer (L2-M1-B02) runs in every default `make up`; compose
+# waits for its /health/live. `make up` validates the METRICSTORE_* and METRICS_* keys
+# (`hostctl init`) and derives the stores' free-disk floor in bytes, METRICSTORE_MIN_FREE_DISK_BYTES
+# (D6); a bare `docker compose up` skips the validation and uses the default floor (1 GiB, in bytes).
+# `make down` keeps metricstore-data and metricstore-rollup-data; after `make down`,
+# `docker volume rm docker-observability_metricstore-data` and
+# `docker volume rm docker-observability_metricstore-rollup-data` delete the history. None of the three
+# services has a restart policy, like every central service (spec R4, an open owner question).
+#
+# SRE agent (L2-M3-I02; L2_SCOPE.md §3.1.7, 🔶9): sre-agent runs only under the `sre` profile and is
+# built from apps/sre-agent alone. It publishes no port, mounts no Docker socket, holds no NATS
+# credentials and joins only the default network, the one web uses to reach backend, never logstore or
+# metricstore (D-193). It runs as uid 65532 with a read-only root, a /tmp tmpfs and CPU and memory
+# limits (SRE_AGENT_CPUS, SRE_AGENT_MEMORY_LIMIT), and writes only its own named volume
+# sre-agent-state, which no other service mounts. `make down` keeps sre-agent-state; after
+# `make down`, `docker volume rm docker-observability_sre-agent-state` deletes the agent's state. No
+# restart policy, as for every central service. It reads the backend's MCP endpoint as the sre-agent user,
+# whose token is a 0600 file on sre-agent-state written by `sre-agent mcp set-token` (its path fixed here,
+# never read from .env), and it starts after backend is healthy (L2-M3-S02 D2, D3).
+
+name: docker-observability
+
+services:
+  nats:
+    image: nats:2.14.6-alpine
+    command: ["nats-server", "--config", "/etc/nats/nats-server.conf"]
+    volumes:
+      - ../nats/nats-server.conf:/etc/nats/nats-server.conf:ro
+      - nats-data:/data   # JetStream (/data/jetstream) and the resolver JWT store (/data/jwt)
+      # `hostctl init`'s render (operator JWT, system account, resolver, preload), beside the conf
+      # so its relative `include "operator.conf"` resolves (spec L1-M1-X04 D12).
+      - type: bind
+        source: ${HOSTCTL_STATE_DIR:-../../.hostctl}/nats/operator.conf
+        target: /etc/nats/operator.conf
+        read_only: true
+        bind:
+          create_host_path: false
+      # Dev server certificate and key from `hostctl pki` (D-88): single files, never pki/ or ca.key.
+      # The image runs as root, so it reads the 0600 key (spec L1-M1-X03 D19).
+      - type: bind
+        source: ${HOSTCTL_STATE_DIR:-../../.hostctl}/pki/server.crt
+        target: /etc/nats/tls/server.crt
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${HOSTCTL_STATE_DIR:-../../.hostctl}/pki/server.key
+        target: /etc/nats/tls/server.key
+        read_only: true
+        bind:
+          create_host_path: false
+    ports:
+      - "${NATS_PUBLISH_ADDR:-127.0.0.1}:4222:4222"
+    healthcheck:
+      # 200 only while JetStream is enabled (spec D9).
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8222/healthz?js-enabled-only=true"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+      start_interval: 1s
+
+  centrifugo:
+    image: centrifugo/centrifugo:v6.9.7
+    command: ["centrifugo", "--config", "/centrifugo/config.json"]
+    environment:
+      CENTRIFUGO_HTTP_API_KEY: ${CENTRIFUGO_API_KEY:?set CENTRIFUGO_API_KEY in .env (cp .env.example .env)}
+      CENTRIFUGO_CLIENT_TOKEN_HMAC_SECRET_KEY: ${CENTRIFUGO_TOKEN_SECRET:?set CENTRIFUGO_TOKEN_SECRET in .env (cp .env.example .env)}
+      # The custom var config.json interpolates into channel.proxy.subscribe.http.static_headers,
+      # so Centrifugo attaches it to every subscribe hook as X-Obs-Proxy-Secret and the backend
+      # can tell a real hook call from any other local process (spec MVP-M3-B10 D7). The
+      # CENTRIFUGO_VAR_ prefix is what makes it available to config interpolation.
+      CENTRIFUGO_VAR_PROXY_SECRET: ${CENTRIFUGO_PROXY_SECRET:?set CENTRIFUGO_PROXY_SECRET in .env (cp .env.example .env)}
+      # Centrifugo's client.allowed_origins, set over env (spec MVP-M5-I04 D3). The env value REPLACES
+      # config.json's list rather than appending to it, so it repeats both loopback spellings. It is
+      # space-separated, with exactly one space between origins. CENTRIFUGO_VAR_ cannot carry it:
+      # Centrifugo interpolates those into map fields only, never into a list.
+      CENTRIFUGO_CLIENT_ALLOWED_ORIGINS: "http://127.0.0.1:3000 http://localhost:3000 ${DASHBOARD_ORIGIN:-http://${PUBLISH_ADDR:-127.0.0.1}:3000}"
+    volumes:
+      - ../centrifugo/config.json:/centrifugo/config.json:ro
+    ports:
+      - "${PUBLISH_ADDR:-127.0.0.1}:8000:8000"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8000/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+      start_interval: 1s
+
+  backend:
+    # REST, health and metrics on a loopback port; no Docker socket (invariant 1). Healthy means live
+    # (spec MVP-M1-B01 D2). `make up` provisions the streams before the backend starts: its logs
+    # consumer exits without OBS_LOGS (MVP-M2-B05 D13), and a new operator's APP holds none (L1-M1-X04).
+    build:
+      context: ../..
+      dockerfile: apps/backend/Dockerfile
+    image: docker-observability-backend   # the name compose derives anyway; archiver runs this one build (spec L1-M8-I12 D11)
+    environment:
+      BACKEND_HTTP_ADDR: ":8080"
+      NATS_URL: tls://nats:4222
+      NATS_TLS_CA: /etc/nats-tls/ca.crt  # the read-only CA bind below; the server name defaults to the URL host, nats
+      NATS_CREDS_FILE: /etc/nats-creds/backend.creds  # the read-only .creds bind below (`hostctl init`)
+      CENTRIFUGO_API_URL: http://centrifugo:8000/api
+      CENTRIFUGO_API_KEY: ${CENTRIFUGO_API_KEY:?set CENTRIFUGO_API_KEY in .env (cp .env.example .env)}
+      # The same value centrifugo above receives as CENTRIFUGO_CLIENT_TOKEN_HMAC_SECRET_KEY: the
+      # backend signs connection tokens with it, Centrifugo verifies them (spec MVP-M2-B08 D6).
+      CENTRIFUGO_TOKEN_SECRET: ${CENTRIFUGO_TOKEN_SECRET:?set CENTRIFUGO_TOKEN_SECRET in .env (cp .env.example .env)}
+      # The same value centrifugo above receives as CENTRIFUGO_VAR_PROXY_SECRET: it attaches the
+      # secret to every subscribe hook, the backend requires it on POST /centrifugo/subscribe.
+      # Setting one and not the other is 401 on every subscribe (spec MVP-M3-B10 D7, R5).
+      CENTRIFUGO_PROXY_SECRET: ${CENTRIFUGO_PROXY_SECRET:?set CENTRIFUGO_PROXY_SECRET in .env (cp .env.example .env)}
+      SESSION_SIGNING_KEY: ${SESSION_SIGNING_KEY:?set SESSION_SIGNING_KEY in .env (cp .env.example .env)}
+      # MCP read access (🔶20): a flag, not a secret, so `:-` with an empty default.
+      MCP_ENABLED: ${MCP_ENABLED:-}
+      # The MCP token store (L1 🔶21; spec L1-M7-B21 D3, D11): hashes only, on the backend's own named
+      # volume below, never under HOSTCTL_STATE_DIR.
+      BACKEND_MCP_TOKEN_FILE: /var/lib/backend/mcp-tokens/mcp-tokens.json
+      BACKEND_PERSISTENCE_FILE: /etc/backend/registry/persistence.json   # in the read-only registry bind below (spec L1-M1-X04 D14)
+      # The agents' own value, read only to check BACKEND_HOST_STALE_AFTER is above it (spec L1-M2-B05 D1).
+      AGENT_HEARTBEAT_INTERVAL: ${AGENT_HEARTBEAT_INTERVAL:?set AGENT_HEARTBEAT_INTERVAL in .env (cp .env.example .env)}
+      LOG_LEVEL: ${LOG_LEVEL:?set LOG_LEVEL in .env (cp .env.example .env)}
+      # The log store, for the history routes (L1-M9-B26): the user equals logstore's -httpAuth.username
+      # (same default); the password is the read-only file bind below, read once at start.
+      LOGSTORE_URL: http://logstore:9428
+      LOGSTORE_USERNAME: ${LOGSTORE_USERNAME:-logstore}
+      LOGSTORE_PASSWORD_FILE: /run/secrets/logstore_password
+      # The admin history delete's key (spec L1-M9-B28 D4, D5): the read-only file bind below, read once
+      # at start; the backend is the only client that holds it.
+      LOGSTORE_DELETE_KEY_FILE: /run/secrets/logstore_delete_key
+      LOGSTORE_QUERY_TIMEOUT: ${LOGSTORE_QUERY_TIMEOUT:-10s}
+      LOGSTORE_MAX_CONCURRENT_QUERIES: ${LOGSTORE_MAX_CONCURRENT_QUERIES:-8}
+      LOGSTORE_EXPORT_MAX_LINES: ${LOGSTORE_EXPORT_MAX_LINES:-1000000}
+      LOGSTORE_SCAN_BUDGET: ${LOGSTORE_SCAN_BUDGET:-768MB}
+      # The metric stores, for the metrics history, the Metrics status card and the admin delete
+      # (L2-M2-B05 §6.15): the same literals and defaults as metrics-writer's (L2-M1-I01 D22); the
+      # password and the delete key are the read-only file binds below, read once at start.
+      METRICSTORE_RAW_URL: http://metricstore:8428
+      METRICSTORE_ROLLUP_URL: http://metricstore_rollup:8428
+      METRICSTORE_USERNAME: ${METRICSTORE_USERNAME:-metricstore}
+      METRICSTORE_PASSWORD_FILE: /run/secrets/metricstore_password
+      METRICSTORE_DELETE_KEY_FILE: /run/secrets/metricstore_delete_key
+      METRICSTORE_QUERY_TIMEOUT: ${METRICSTORE_QUERY_TIMEOUT:-10s}
+      METRICSTORE_MAX_CONCURRENT_QUERIES: ${METRICSTORE_MAX_CONCURRENT_QUERIES:-8}
+      # The writer's settings the tier rule and the status card read (L2-M2-B05 D8): the writer's own
+      # interpolations, so both read one value.
+      METRICSTORE_RAW_RETENTION: ${METRICSTORE_RAW_RETENTION:-30d}
+      METRICS_ROLLUP_RESOLUTION: ${METRICS_ROLLUP_RESOLUTION:-1m}
+      METRICS_ROLLUP_MAX_DISK: ${METRICS_ROLLUP_MAX_DISK:-6GB}
+      METRICS_WRITER_HTTP_ADDR: ${METRICS_WRITER_HTTP_ADDR:-}
+    # default for NATS, Centrifugo and web; logstore for the store (spec L1-M8-I12 D6); metricstore
+    # for the metrics history; no depends_on: a store outage never stops the backend (L2-M1-I01 D4).
+    networks: [default, logstore, metricstore]
+    volumes:
+      # The MCP token store: the backend's own named volume, writable by nonroot because a new volume
+      # takes the image directory's owner (65532) and mode (0700) (spec L1-M7-B21 D11). Never nocopy.
+      - type: volume
+        source: mcp-tokens
+        target: /var/lib/backend/mcp-tokens
+      # Dev users (bcrypt hashes) and the host registry: `hostctl add` keeps registry/persistence.json,
+      # first copied from the committed seed deploy/backend/persistence.json (D-90). The one directory
+      # bind (D-88). Long syntax defaults create_host_path to true, which would turn a missing source
+      # into a directory (spec MVP-M1-B03 F13).
+      - type: bind
+        source: ${HOSTCTL_STATE_DIR:-../../.hostctl}/registry
+        target: /etc/backend/registry
+        read_only: true
+        bind:
+          create_host_path: false
+      # The dev CA that signed the NATS server certificate (D-88): one file, never ca.key.
+      - type: bind
+        source: ${HOSTCTL_STATE_DIR:-../../.hostctl}/pki/ca.crt
+        target: /etc/nats-tls/ca.crt
+        read_only: true
+        bind:
+          create_host_path: false
+      # The backend's own .creds (`hostctl init`): one file, never creds/.
+      - type: bind
+        source: ${HOSTCTL_STATE_DIR:-../../.hostctl}/creds/backend.creds
+        target: /etc/nats-creds/backend.creds
+        read_only: true
+        bind:
+          create_host_path: false
+      # The store's password (spec L1-M8-I12 D4; L1-M9-B26): one read-only file, never secrets/.
+      - type: bind
+        source: ${HOSTCTL_STATE_DIR:-../../.hostctl}/secrets/logstore_password
+        target: /run/secrets/logstore_password
+        read_only: true
+        bind:
+          create_host_path: false
+      # The store's delete key (spec L1-M9-B28 D4): one read-only file, never secrets/.
+      - type: bind
+        source: ${HOSTCTL_STATE_DIR:-../../.hostctl}/secrets/logstore_delete_key
+        target: /run/secrets/logstore_delete_key
+        read_only: true
+        bind:
+          create_host_path: false
+      # The metric stores' password and delete/force-merge key (L2-M1-I01 D9; L2-M2-B05 §6.15): one
+      # read-only file each, never secrets/.
+      - type: bind
+        source: ${HOSTCTL_STATE_DIR:-../../.hostctl}/secrets/metricstore_password
+        target: /run/secrets/metricstore_password
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${HOSTCTL_STATE_DIR:-../../.hostctl}/secrets/metricstore_delete_key
+        target: /run/secrets/metricstore_delete_key
+        read_only: true
+        bind:
+          create_host_path: false
+    ports:
+      - "127.0.0.1:8080:8080"
+    healthcheck:
+      test: ["CMD", "/backend", "healthcheck"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+      start_interval: 1s
+    depends_on:
+      nats:
+        condition: service_healthy
+      centrifugo:
+        condition: service_healthy
+
+  agent:
+    # No ports, no expose and no healthcheck: the agent has no inbound port; its liveness is its
+    # NATS heartbeat (MVP_SCOPE.md §3.7, §6.1).
+    build:
+      context: ../..
+      dockerfile: apps/agent/Dockerfile
+    image: docker-observability-agent   # the name compose derives anyway; agent_02 runs this one build (spec L1-M1-I07 D5)
+    environment:
+      HOST_ID: host_01                  # the host `make up` mints (`hostctl add -exist-ok host_01`); its .creds carries tag host:host_01
+      NATS_URL: tls://nats:4222
+      NATS_TLS_CA: /etc/nats-tls/ca.crt  # the read-only CA bind below; the server name defaults to the URL host, nats
+      NATS_CREDS_FILE: /etc/nats-creds/agent-host_01.creds  # the read-only .creds bind below (`hostctl add`)
+      AGENT_HEARTBEAT_INTERVAL: ${AGENT_HEARTBEAT_INTERVAL:?set AGENT_HEARTBEAT_INTERVAL in .env (cp .env.example .env)}
+      LOG_LEVEL: ${LOG_LEVEL:?set LOG_LEVEL in .env (cp .env.example .env)}
+      # The archive collector (L1-M8-A07): empty = the Go default; LOG_ARCHIVE_MAX_CONTAINERS=0 in .env
+      # switches it off on the central host (spec L1-M8-I12 D12). Identical in agent_02.
+      LOG_ARCHIVE_MAX_CONTAINERS: ${LOG_ARCHIVE_MAX_CONTAINERS:-}
+      LOG_ARCHIVE_BACKFILL_CONCURRENCY: ${LOG_ARCHIVE_BACKFILL_CONCURRENCY:-}
+      LOG_ARCHIVE_BACKFILL_RATE: ${LOG_ARCHIVE_BACKFILL_RATE:-}
+      LOG_ARCHIVE_BACKFILL_MAX_AGE: ${LOG_ARCHIVE_BACKFILL_MAX_AGE:-}
+      # The metrics publisher (L2-M1-A01): empty = the Go default; METRICS_RESOLUTION=0 in .env switches
+      # it off on the central host (spec L2-M1-A01 D19). Identical in agent_02.
+      METRICS_RESOLUTION: ${METRICS_RESOLUTION:-}
+      METRICS_FLUSH_INTERVAL: ${METRICS_FLUSH_INTERVAL:-}
+      METRICS_BUFFER_BYTES: ${METRICS_BUFFER_BYTES:-}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock   # one socket mount per agent service, none elsewhere (invariant 1, amended)
+      # The dev CA that signed the NATS server certificate (D-88): one file, never ca.key. The
+      # nonroot agent reads the 0644 file; the 0700 pki/ directory is never traversed in the container.
+      - type: bind
+        source: ${HOSTCTL_STATE_DIR:-../../.hostctl}/pki/ca.crt
+        target: /etc/nats-tls/ca.crt
+        read_only: true
+        bind:
+          create_host_path: false
+      # This host's own .creds (`hostctl add host_01`, 0644 for the nonroot agent): one file,
+      # never creds/. It must be HOST_ID's: another host's grants would deny every publish.
+      - type: bind
+        source: ${HOSTCTL_STATE_DIR:-../../.hostctl}/creds/agent-host_01.creds
+        target: /etc/nats-creds/agent-host_01.creds
+        read_only: true
+        bind:
+          create_host_path: false
+    # The image runs as nonroot uid 65532; the socket's group grants it access, never root
+    # (ARCHITECTURE.md §17 #1). DOCKER_SOCKET_GID: 0 on Docker Desktop, the host docker gid on Linux.
+    group_add:
+      - "${DOCKER_SOCKET_GID:?set DOCKER_SOCKET_GID in .env (cp .env.example .env)}"
+    depends_on:
+      nats:
+        condition: service_healthy
+
+  agent_02:
+    # The multihost profile's second agent (L1-M1-I07; L1_SCOPE.md §3.1.6, 🔶5): host_02 on the same
+    # Docker daemon with its own identity. Never in the default stack. Same image as agent (spec I07
+    # D5), same socket (invariant 1, amended); no ports, no expose, no healthcheck (liveness is its
+    # heartbeat, L1-M2-B04). Its environment matches agent's but for HOST_ID and NATS_CREDS_FILE
+    # (spec I07 D9: the compose contract test pins that parity).
+    profiles: [multihost]
+    image: docker-observability-agent
+    pull_policy: never                  # built by agent's build: in the same `up --build`; never pulled
+    environment:
+      HOST_ID: host_02                  # minted by the multihost `make up` (`hostctl add -exist-ok host_02`); its .creds carries tag host:host_02
+      NATS_URL: tls://nats:4222
+      NATS_TLS_CA: /etc/nats-tls/ca.crt  # the read-only CA bind below; the server name defaults to the URL host, nats
+      NATS_CREDS_FILE: /etc/nats-creds/agent-host_02.creds  # the read-only .creds bind below (`hostctl add host_02`)
+      AGENT_HEARTBEAT_INTERVAL: ${AGENT_HEARTBEAT_INTERVAL:?set AGENT_HEARTBEAT_INTERVAL in .env (cp .env.example .env)}
+      LOG_LEVEL: ${LOG_LEVEL:?set LOG_LEVEL in .env (cp .env.example .env)}
+      LOG_ARCHIVE_MAX_CONTAINERS: ${LOG_ARCHIVE_MAX_CONTAINERS:-}
+      LOG_ARCHIVE_BACKFILL_CONCURRENCY: ${LOG_ARCHIVE_BACKFILL_CONCURRENCY:-}
+      LOG_ARCHIVE_BACKFILL_RATE: ${LOG_ARCHIVE_BACKFILL_RATE:-}
+      LOG_ARCHIVE_BACKFILL_MAX_AGE: ${LOG_ARCHIVE_BACKFILL_MAX_AGE:-}
+      METRICS_RESOLUTION: ${METRICS_RESOLUTION:-}
+      METRICS_FLUSH_INTERVAL: ${METRICS_FLUSH_INTERVAL:-}
+      METRICS_BUFFER_BYTES: ${METRICS_BUFFER_BYTES:-}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock   # one socket mount per agent service, none elsewhere (invariant 1, amended)
+      # The dev CA (D-88): one file, never ca.key.
+      - type: bind
+        source: ${HOSTCTL_STATE_DIR:-../../.hostctl}/pki/ca.crt
+        target: /etc/nats-tls/ca.crt
+        read_only: true
+        bind:
+          create_host_path: false
+      # host_02's own .creds (`hostctl add host_02`): one file, never creds/ (spec L1-M1-X04 H2).
+      - type: bind
+        source: ${HOSTCTL_STATE_DIR:-../../.hostctl}/creds/agent-host_02.creds
+        target: /etc/nats-creds/agent-host_02.creds
+        read_only: true
+        bind:
+          create_host_path: false
+    group_add:
+      - "${DOCKER_SOCKET_GID:?set DOCKER_SOCKET_GID in .env (cp .env.example .env)}"
+    depends_on:
+      nats:
+        condition: service_healthy
+
+  logstore:
+    # The log archive's store (spec L1-M8-I12; X15 H5, B24 H4): the pinned VictoriaLogs that
+    # apps/backend/internal/logstore/logstoretest.Image also pins (move both together and re-run the
+    # X15 spike, X15 D13). No socket, no ports, no build; the internal network only (D6).
+    image: victoriametrics/victoria-logs:v1.54.0@sha256:ee4e820cac3721f5f5d91641b950c22439593adc4224f9655e5333d5a84c1dfe
+    command:
+      - -storageDataPath=/vlogs
+      - -httpListenAddr=:9428
+      # Basic Auth: the user equals archiver's LOGSTORE_USERNAME (same default, D16); the password is
+      # the file bind below. No -metricsAuthKey: archiver reads /metrics with Basic Auth (B25 F9).
+      - -httpAuth.username=${LOGSTORE_USERNAME:-logstore}
+      - -httpAuth.password=file:///run/secrets/logstore_password
+      # The admin delete (spec L1-M9-B28 D4): /delete/* checks only this key, never Basic Auth, so the
+      # archiver's password cannot delete (§7 F7). The key is the file bind below.
+      - -delete.enable
+      - -deleteAuthKey=file:///run/secrets/logstore_delete_key
+      # Exactly one disk flag (D3): make up passes the one `hostctl init` derives from LOGSTORE_MAX_DISK
+      # (bytes for a size, percent for N%); a bare render gets the size default.
+      - -${LOGSTORE_DISK_FLAG:-retention.maxDiskSpaceUsageBytes}=${LOGSTORE_DISK_VALUE:-${LOGSTORE_MAX_DISK:-5GB}}
+      - -retentionPeriod=${LOGSTORE_RETENTION:-100y}
+      - -memory.allowedPercent=${LOGSTORE_MEMORY_PERCENT:-10}
+      - -inmemoryDataFlushInterval=1s   # D1: ARCHIVER_DURABLE_WAIT's 8s depends on it; never remove one without the other
+      - -search.maxQueryDuration=${LOGSTORE_QUERY_TIMEOUT:-10s}   # equal to the client's deadline (D8)
+      - -search.maxConcurrentRequests=16   # two clients (archiver, backend) x 8 (D8; B24 R6)
+      # 128 KiB, logstoretest.MaxQueryLen (one pin, D-343): a search names each container it reads, and
+      # the 16 KiB default refused one over ~240 containers. Every search query fits (logstore tests).
+      - -search.maxQueryLen=131072
+    mem_limit: ${LOGSTORE_MEMORY_LIMIT:-0}   # unset or 0 = no hard cap (D7); `:-` with an empty default is a render error
+    networks: [logstore]
+    volumes:
+      - type: volume
+        source: logstore-data
+        target: /vlogs
+      # The store's Basic Auth password (`hostctl init`, D4): one read-only file, never secrets/.
+      - type: bind
+        source: ${HOSTCTL_STATE_DIR:-../../.hostctl}/secrets/logstore_password
+        target: /run/secrets/logstore_password
+        read_only: true
+        bind:
+          create_host_path: false
+      # The store's delete key (`hostctl init`, spec L1-M9-B28 D4): one read-only file, never secrets/.
+      - type: bind
+        source: ${HOSTCTL_STATE_DIR:-../../.hostctl}/secrets/logstore_delete_key
+        target: /run/secrets/logstore_delete_key
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      # Shell-less image (§7 F1): the binary's own probe of its listener.
+      test: ["CMD", "/victoria-logs-prod", "-healthcheck", "-httpListenAddr=:9428"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+      start_interval: 1s
+
+  archiver:
+    # The log archiver (L1-M8-B25): OBS_ARCHIVE into logstore. The backend's image, never pulled or
+    # built twice; its ENTRYPOINT is /backend, so the entrypoint is overridden (D11). No socket, no
+    # ports; default for NATS, logstore for the store. Its memory is bounded by
+    # ARCHIVER_MAX_ACK_PENDING x 256 KiB (~0.5 GiB at the default), so no mem_limit (D7).
+    image: docker-observability-backend
+    pull_policy: never
+    entrypoint: ["/archiver"]
+    environment:
+      NATS_URL: tls://nats:4222
+      NATS_TLS_CA: /etc/nats-tls/ca.crt  # the read-only CA bind below
+      NATS_CREDS_FILE: /etc/nats-creds/archiver.creds  # the read-only .creds bind below (`hostctl init`)
+      LOGSTORE_URL: http://logstore:9428
+      LOGSTORE_USERNAME: ${LOGSTORE_USERNAME:-logstore}
+      LOGSTORE_PASSWORD_FILE: /run/secrets/logstore_password  # the read-only bind below
+      LOGSTORE_QUERY_TIMEOUT: ${LOGSTORE_QUERY_TIMEOUT:-10s}
+      # Archiver-only keys: empty = the Go default (D16).
+      ARCHIVER_HTTP_ADDR: ${ARCHIVER_HTTP_ADDR:-}
+      ARCHIVER_MAX_ACK_PENDING: ${ARCHIVER_MAX_ACK_PENDING:-}
+      ARCHIVER_PULL_MAX_MESSAGES: ${ARCHIVER_PULL_MAX_MESSAGES:-}
+      ARCHIVER_ACK_WAIT: ${ARCHIVER_ACK_WAIT:-}
+      ARCHIVER_DURABLE_WAIT: ${ARCHIVER_DURABLE_WAIT:-}
+      ARCHIVER_FLUSH_INTERVAL: ${ARCHIVER_FLUSH_INTERVAL:-}
+      ARCHIVER_FLUSH_BYTES: ${ARCHIVER_FLUSH_BYTES:-}
+      ARCHIVER_STATE_INTERVAL: ${ARCHIVER_STATE_INTERVAL:-}
+      LOG_LEVEL: ${LOG_LEVEL:?set LOG_LEVEL in .env (cp .env.example .env)}
+    networks: [default, logstore]
+    volumes:
+      # The dev CA (D-88): one file, never ca.key.
+      - type: bind
+        source: ${HOSTCTL_STATE_DIR:-../../.hostctl}/pki/ca.crt
+        target: /etc/nats-tls/ca.crt
+        read_only: true
+        bind:
+          create_host_path: false
+      # The archiver's own .creds (`hostctl init`, L1-M8-I11 H3): one file, never creds/.
+      - type: bind
+        source: ${HOSTCTL_STATE_DIR:-../../.hostctl}/creds/archiver.creds
+        target: /etc/nats-creds/archiver.creds
+        read_only: true
+        bind:
+          create_host_path: false
+      # The store's password (D4, D5): logstore, archiver and backend only.
+      - type: bind
+        source: ${HOSTCTL_STATE_DIR:-../../.hostctl}/secrets/logstore_password
+        target: /run/secrets/logstore_password
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD", "/archiver", "healthcheck"]   # GET /health/live on ARCHIVER_HTTP_ADDR's port
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+      start_interval: 1s
+    depends_on:
+      nats:
+        condition: service_healthy
+      logstore:
+        condition: service_healthy
+
+  metricstore:
+    # The metrics history's raw tier (spec L2-M1-I01; L2_SCOPE.md §3.1.6, 🔶8): the pinned open-source
+    # single-node VictoriaMetrics that apps/backend/internal/metricstore/metricstoretest.Image also pins
+    # (move both together and re-run scripts/spikes/victoriametrics-fit, D-176). No socket, no ports, no
+    # build; the internal network metricstore only (D8). Never an enterprise flag (D23).
+    image: victoriametrics/victoria-metrics:v1.156.0@sha256:da8a90ac0912f16589be2b96a6441a2fca4bca415c83783d972d92e3b5b66970
+    command:
+      - -storageDataPath=/vmdata
+      - -httpListenAddr=:8428
+      # Basic Auth: the user equals metrics-writer's METRICSTORE_USERNAME (same default, D22).
+      - -httpAuth.username=${METRICSTORE_USERNAME:-metricstore}
+      - -httpAuth.password=file:///run/secrets/metricstore_password
+      # One key for delete and force-merge; it overrides Basic Auth, so it is a full credential (D-178).
+      - -deleteAuthKey=file:///run/secrets/metricstore_delete_key
+      - -forceMergeAuthKey=file:///run/secrets/metricstore_delete_key
+      - -retentionPeriod=${METRICSTORE_RAW_RETENTION:-30d}
+      - -dedup.minScrapeInterval=500ms   # scope §3.1.6; X01 D5
+      - -memory.allowedPercent=${METRICSTORE_MEMORY_PERCENT:-20}
+      # The floor in bytes (D6): make up passes the value hostctl init derives; never a unit (1GB = 10^9 at the store).
+      - -storage.minFreeDiskSpaceBytes=${METRICSTORE_MIN_FREE_DISK_BYTES:-1073741824}
+      - -inmemoryDataFlushInterval=5s   # D10, D-214: metrics-writer's 20s ack wait (2P + 3D + 1s) rests on it; never change one without the other
+      - -search.maxQueryDuration=${METRICSTORE_QUERY_TIMEOUT:-10s}   # equal to the clients' timeout (scope §5.1)
+      - -search.maxConcurrentRequests=16   # D11: backend pool <= 8 + writer <= 8; the default is 4 on 2 CPUs
+    mem_limit: ${METRICSTORE_MEMORY_LIMIT:-0}   # unset or 0 = no cap; `:-` with an empty default is a render error
+    networks: [metricstore]
+    volumes:
+      - type: volume
+        source: metricstore-data
+        target: /vmdata
+      # The stores' Basic Auth password (`hostctl init`, D9): one read-only file, never secrets/.
+      - type: bind
+        source: ${HOSTCTL_STATE_DIR:-../../.hostctl}/secrets/metricstore_password
+        target: /run/secrets/metricstore_password
+        read_only: true
+        bind:
+          create_host_path: false
+      # The delete/force-merge key (`hostctl init`): the stores, metrics-writer and backend only (D9).
+      - type: bind
+        source: ${HOSTCTL_STATE_DIR:-../../.hostctl}/secrets/metricstore_delete_key
+        target: /run/secrets/metricstore_delete_key
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      # A TCP dial of the listener (X01 R6), in exec form (D15): it passes with auth on.
+      test: ["CMD", "/victoria-metrics-prod", "-healthcheck", "-httpListenAddr=:8428"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+      start_interval: 1s
+
+  metricstore_rollup:
+    # The metrics history's rollup tier (spec L2-M1-I01): the same pinned image and flags as metricstore,
+    # except its retention, its dedup (one point per rollup window) and its volume. No socket, no
+    # ports, no build; the internal network metricstore only (D8). Never an enterprise flag (D23).
+    image: victoriametrics/victoria-metrics:v1.156.0@sha256:da8a90ac0912f16589be2b96a6441a2fca4bca415c83783d972d92e3b5b66970
+    command:
+      - -storageDataPath=/vmdata
+      - -httpListenAddr=:8428
+      - -httpAuth.username=${METRICSTORE_USERNAME:-metricstore}
+      - -httpAuth.password=file:///run/secrets/metricstore_password
+      - -deleteAuthKey=file:///run/secrets/metricstore_delete_key
+      - -forceMergeAuthKey=file:///run/secrets/metricstore_delete_key
+      - -retentionPeriod=${METRICSTORE_ROLLUP_RETENTION:-100y}
+      # Equal to metrics-writer's rollup resolution: one point per window (scope §3.1.6).
+      - -dedup.minScrapeInterval=${METRICS_ROLLUP_RESOLUTION:-1m}
+      - -memory.allowedPercent=${METRICSTORE_MEMORY_PERCENT:-20}
+      - -storage.minFreeDiskSpaceBytes=${METRICSTORE_MIN_FREE_DISK_BYTES:-1073741824}   # D6, as metricstore
+      - -inmemoryDataFlushInterval=5s   # D10: the writer's rollup writes rest on it; never change one without the other
+      - -search.maxQueryDuration=${METRICSTORE_QUERY_TIMEOUT:-10s}
+      - -search.maxConcurrentRequests=16   # D11, as metricstore
+    mem_limit: ${METRICSTORE_MEMORY_LIMIT:-0}
+    labels:
+      metrics_rollup_max_disk: "${METRICS_ROLLUP_MAX_DISK:-6GB}"   # read by make disk-check (D12); the writer's budget, same default (D22)
+    networks: [metricstore]
+    volumes:
+      - type: volume
+        source: metricstore-rollup-data
+        target: /vmdata
+      - type: bind
+        source: ${HOSTCTL_STATE_DIR:-../../.hostctl}/secrets/metricstore_password
+        target: /run/secrets/metricstore_password
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${HOSTCTL_STATE_DIR:-../../.hostctl}/secrets/metricstore_delete_key
+        target: /run/secrets/metricstore_delete_key
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD", "/victoria-metrics-prod", "-healthcheck", "-httpListenAddr=:8428"]   # D15
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+      start_interval: 1s
+
+  metrics-writer:
+    # The metrics writer (L2-M1-B02..B04): OBS_METRICS into both tiers. The backend's image, never pulled or
+    # built twice; its ENTRYPOINT is /backend, so the entrypoint is overridden. It runs in every default
+    # `make up` (spec L2-M1-B02 D16). No socket, no ports; default for NATS, metricstore for the stores.
+    image: docker-observability-backend
+    pull_policy: never
+    entrypoint: ["/metrics-writer"]
+    environment:
+      NATS_URL: tls://nats:4222
+      NATS_TLS_CA: /etc/nats-tls/ca.crt  # the read-only CA bind below
+      NATS_CREDS_FILE: /etc/nats-creds/metrics-writer.creds  # the read-only .creds bind below (`hostctl init`)
+      METRICSTORE_RAW_URL: http://metricstore:8428
+      METRICSTORE_ROLLUP_URL: http://metricstore_rollup:8428
+      METRICSTORE_USERNAME: ${METRICSTORE_USERNAME:-metricstore}
+      METRICSTORE_PASSWORD_FILE: /run/secrets/metricstore_password  # the read-only bind below
+      METRICSTORE_DELETE_KEY_FILE: /run/secrets/metricstore_delete_key  # the read-only bind below
+      METRICSTORE_QUERY_TIMEOUT: ${METRICSTORE_QUERY_TIMEOUT:-10s}
+      METRICS_ROLLUP_RESOLUTION: ${METRICS_ROLLUP_RESOLUTION:-1m}
+      METRICS_ROLLUP_MAX_DISK: ${METRICS_ROLLUP_MAX_DISK:-6GB}
+      METRICSTORE_RAW_RETENTION: ${METRICSTORE_RAW_RETENTION:-30d}   # the raw tier's -retentionPeriod, the same default (D22): the skip-ahead and the delay's bound (L2-M1-B03)
+      # Writer-only keys: empty = the Go default, which equals L2_SCOPE.md §5.1 (D22).
+      METRICS_WRITER_HTTP_ADDR: ${METRICS_WRITER_HTTP_ADDR:-}
+      METRICS_ROLLUP_DELAY: ${METRICS_ROLLUP_DELAY:-}
+      METRICS_REMOVED_RETENTION: ${METRICS_REMOVED_RETENTION:-}
+      OBS_METRICS_MAX_AGE: ${OBS_METRICS_MAX_AGE:-}   # empty = the Go default = OBS_METRICS.json max_age (L2-M1-B03 D2)
+      LOG_LEVEL: ${LOG_LEVEL:?set LOG_LEVEL in .env (cp .env.example .env)}
+    networks: [default, metricstore]
+    volumes:
+      # The dev CA (D-88): one file, never ca.key.
+      - type: bind
+        source: ${HOSTCTL_STATE_DIR:-../../.hostctl}/pki/ca.crt
+        target: /etc/nats-tls/ca.crt
+        read_only: true
+        bind:
+          create_host_path: false
+      # The writer's own .creds (`hostctl init`, L2-M1-P01 H2): one file, never creds/.
+      - type: bind
+        source: ${HOSTCTL_STATE_DIR:-../../.hostctl}/creds/metrics-writer.creds
+        target: /etc/nats-creds/metrics-writer.creds
+        read_only: true
+        bind:
+          create_host_path: false
+      # The stores' password and delete/force-merge key (D9): the stores, metrics-writer and backend only.
+      - type: bind
+        source: ${HOSTCTL_STATE_DIR:-../../.hostctl}/secrets/metricstore_password
+        target: /run/secrets/metricstore_password
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${HOSTCTL_STATE_DIR:-../../.hostctl}/secrets/metricstore_delete_key
+        target: /run/secrets/metricstore_delete_key
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD", "/metrics-writer", "healthcheck"]   # GET /health/live on METRICS_WRITER_HTTP_ADDR's port (L2-M1-B02)
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+      start_interval: 1s
+    depends_on:   # D17: start order only; tolerating a store outage at runtime is the writer's (B02/B03)
+      nats:
+        condition: service_healthy
+      metricstore:
+        condition: service_healthy
+      metricstore_rollup:
+        condition: service_healthy
+
+  web:
+    # The dashboard (MVP-M4-W12): a production Next.js standalone build on PUBLISH_ADDR (default
+    # loopback, 🔶8). BACKEND_ORIGIN is the in-network backend (server-side only, 🔶6);
+    # CENTRIFUGO_BROWSER_URL is the address the *browser* reaches; unset, it derives from PUBLISH_ADDR
+    # and centrifugo's published port above (spec MVP-M5-I04 D1). No Docker socket and no NATS or session
+    # credential (invariants 1, 2). It mounts one read-only file, the web <-> sre-agent gRPC shared secret
+    # (L2-M3-W04). The roadmap switch is a build argument, off unless .env says exactly "on"
+    # (MVP_SCOPE.md §4.1).
+    build:
+      context: ../../apps/web
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_ROADMAP_UI: ${NEXT_PUBLIC_ROADMAP_UI:-off}
+    environment:
+      BACKEND_ORIGIN: http://backend:8080
+      CENTRIFUGO_BROWSER_URL: ${CENTRIFUGO_BROWSER_URL:-ws://${PUBLISH_ADDR:-127.0.0.1}:8000/connection/websocket}
+      BROWSER_LOG_BUFFER_MAX: ${BROWSER_LOG_BUFFER_MAX:?set BROWSER_LOG_BUFFER_MAX in .env (cp .env.example .env)}
+      # The SRE agent (L2-M3-W04): unset or empty = every /api/sre/... route answers 404 and no entry point renders.
+      SRE_AGENT_ADDR: ${SRE_AGENT_ADDR:-}
+      # The web <-> sre-agent gRPC shared secret (spec L2-M3-S08 D3, L2-M3-W04): bound read-only below; fixed here, never read from .env.
+      SRE_AGENT_SHARED_SECRET_FILE: /run/secrets/sre_agent_shared_secret
+    volumes:
+      - type: bind
+        source: ${HOSTCTL_STATE_DIR:-../../.hostctl}/secrets/sre_agent_shared_secret
+        target: /run/secrets/sre_agent_shared_secret
+        read_only: true
+        bind:
+          create_host_path: false
+    ports:
+      - "${PUBLISH_ADDR:-127.0.0.1}:3000:3000"
+    healthcheck:
+      # Shell-less image: the probe is the image's own node. /login is prerendered and needs no
+      # backend, so healthy means serving — liveness, as for the backend (spec MVP-M1-B01 D2).
+      test: ["CMD", "/nodejs/bin/node", "-e", "fetch('http://127.0.0.1:3000/login',{redirect:'manual',signal:AbortSignal.timeout(2500)}).then(r=>process.exit(r.status===200?0:1),()=>process.exit(1))"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+      start_interval: 1s
+    depends_on:
+      backend:
+        condition: service_healthy
+
+  sre-agent:
+    # The SRE agent (L2-M3-I02; L2_SCOPE.md §3.1.7, 🔶9), a skeleton until the M3 S cards: only under the
+    # `sre` profile (COMPOSE_PROFILES=sre make up), off by default. No Docker socket (invariant 1), no NATS
+    # credentials or NATS_* key (invariants 2, 6), no published port, and only the default network, never
+    # a store network (D-193). Non-root, read-only root, CPU and memory bounded (invariant 5); its state
+    # volume is its own (invariant 14). OPENAI_API_KEY defaults to empty, the one `:?` exception for an
+    # off-by-default profile (spec L2-M3-I02 D3). The key may be the plain OPENAI_API_KEY (dev) or a 0600 file on
+    # the agent's volume (spec L2-M3-S03 D8). No restart policy (L2-M1-I01 R4, an open owner question).
+    # Serves gRPC on 50051 inside the compose network, never published; every call carries the shared secret
+    # (invariant 10; L2-M3-S08).
+    profiles: [sre]
+    build:
+      context: ../../apps/sre-agent
+      dockerfile: Dockerfile
+    user: "65532:65532"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cpus: ${SRE_AGENT_CPUS:-1.0}
+    mem_limit: ${SRE_AGENT_MEMORY_LIMIT:-1GB}
+    environment:
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      # The OpenAI API key as a 0600 file on the agent's own volume, written by `sre-agent llm set-key`; it wins over
+      # OPENAI_API_KEY (spec L2-M3-S03 D8). The path is fixed here, never read from .env.
+      OPENAI_API_KEY_FILE: /var/lib/sre-agent/openai-api-key
+      # The ChatGPT plan's credential file (spec L2-M3-S04 D8): a 0600 file on the agent's own volume, written by
+      # `sre-agent auth import` (and refreshed by the agent); used only with SRE_LLM_PROVIDER=chatgpt_plan. Fixed here.
+      SRE_AGENT_CHATGPT_CREDENTIALS_FILE: /var/lib/sre-agent/chatgpt-credentials.json
+      # The sre-agent user's MCP token (spec L2-M3-S02 D2): a 0600 file on the agent's own volume, written by
+      # `sre-agent mcp set-token`; the path is fixed here, never read from .env.
+      SRE_AGENT_MCP_TOKEN_FILE: /var/lib/sre-agent/mcp-token
+      # The web <-> sre-agent gRPC shared secret (spec L2-M3-S08 D3): minted by hostctl init, bound read-only below;
+      # the path is fixed here, never read from .env.
+      SRE_AGENT_SHARED_SECRET_FILE: /run/secrets/sre_agent_shared_secret
+      # openai_api_key | chatgpt_plan (L2_SCOPE.md §5.1; L2-M3-S03 D9); any other value stops serve.
+      SRE_LLM_PROVIDER: ${SRE_LLM_PROVIDER:-openai_api_key}
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks: [default]
+    volumes:
+      # The agent's own state (SQLite from L2-M3-S08), writable by uid 65532 because a new volume takes the
+      # image directory's owner and mode. Never nocopy; no other service mounts it (invariant 14).
+      - type: volume
+        source: sre-agent-state
+        target: /var/lib/sre-agent
+      - type: bind
+        source: ${HOSTCTL_STATE_DIR:-../../.hostctl}/secrets/sre_agent_shared_secret
+        target: /run/secrets/sre_agent_shared_secret
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      # Liveness (D15): the image's own console script reads the heartbeat serve writes every 5 s.
+      test: ["CMD", "/app/.venv/bin/sre-agent", "health"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+      start_interval: 1s
+
+networks:
+  logstore:
+    internal: true   # no egress, and no route from a service outside it (spec L1-M8-I12 D6)
+  metricstore:
+    internal: true   # no egress, no route from outside; only metricstore, metricstore_rollup, metrics-writer and backend join (spec L2-M1-I01 D8)
+
+volumes:
+  nats-data:
+  mcp-tokens:
+  logstore-data:     # the archive itself; make down keeps it
+  metricstore-data:          # the raw tier; make down keeps it
+  metricstore-rollup-data:   # the rollup tier (100 y of history); make down keeps it
+  sre-agent-state:          # the SRE agent's state; make down keeps it
