@@ -395,7 +395,7 @@ services:
     # The log archive's store (spec L1-M8-I12; X15 H5, B24 H4): the pinned VictoriaLogs that
     # apps/backend/internal/logstore/logstoretest.Image also pins (move both together and re-run the
     # X15 spike, X15 D13). No socket, no ports, no build; the internal network only (D6).
-    image: victoriametrics/victoria-logs:v1.54.0@sha256:ee4e820cac3721f5f5d91641b950c22439593adc4224f9655e5333d5a84c1dfe
+    image: victoriametrics/victoria-logs:v1.55.0@sha256:7bec543b83cbff641e4b568c6f28d8e9cd779e4eab3add9f8806c32af23ea1e1
     command:
       - -storageDataPath=/vlogs
       - -httpListenAddr=:9428
