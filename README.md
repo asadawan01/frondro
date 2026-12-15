@@ -65,7 +65,7 @@ it stands now:
 
 ## Quickstart
 
-You need Git, Docker with Compose v2, Go 1.26 or later and GNU Make; see [Requirements](#requirements).
+You need Git, Docker with Compose 5.5 or later, Go 1.26 or later and GNU Make; see [Requirements](#requirements).
 
 ```sh
 git clone https://github.com/asadawan01/frondro.git
@@ -99,7 +99,9 @@ follows it.
 ## Requirements
 
 - **Git.**
-- **Docker Engine with Compose v2.** On Windows and macOS, use Docker Desktop.
+- **Docker Engine with Compose 5.5 or later** (`docker compose version`). On Windows and macOS, use Docker Desktop.
+  The tests and `make gates` read the output of `docker compose config`, which Compose 2.x prints differently, so
+  they fail on it. CI pins the same version.
 - **Go 1.26 or later** (`go.mod`). `make up` runs `go run ./scripts/provision-streams` on the host once the containers
   are healthy.
 - **GNU Make.** On Windows the Makefile runs its recipes in the Git for Windows `sh`. Override the path with
