@@ -71,6 +71,13 @@ You need Git, Docker with Compose 5.5 or later, Go 1.26 or later and GNU Make; s
 git clone https://github.com/asadawan01/frondro.git
 cd frondro
 cp .env.example .env
+```
+
+**On a Linux engine host only** (not Docker Desktop), set `DOCKER_SOCKET_GID` in `.env` to the output of
+`stat -c %g /var/run/docker.sock` now, before the first `make up`. The default `0` is right for Docker Desktop.
+Then start the stack:
+
+```sh
 make up
 ```
 
@@ -81,14 +88,12 @@ follows it.
 - **What `make up` does:** it creates `.hostctl/` (the NATS operator, every service's credentials and a development
   TLS authority), starts NATS and provisions its streams, then builds and starts the rest of the stack and waits
   until it is healthy.
-- **On a Linux engine host**, set `DOCKER_SOCKET_GID` in `.env` to the output of `stat -c %g /var/run/docker.sock`.
-  The default `0` is right for Docker Desktop.
 - **Leave `HOST_ID` as `host_01`.** `make up` mints the agent's NATS identity for that host
   (`hostctl add -exist-ok host_01`), and the agent's grants cover only it, so any other value is refused on the
   agent's first subscribe or publish.
 - **The first `make up` is slow**, because it pulls images, npm packages and Go modules. Later runs rebuild from
   source and are quicker.
-- **What you should see:** the host `host_01` and its containers. Open a running container: its log view shows the
+- **What you should see:** the host **Local Docker host** (its id is `host_01`) and its containers. Open a running container: its log view shows the
   container's last lines, then live output as it arrives. The stats strip and the status badges update live.
 - **Settings → "Initial tail"** (100 / 500 / 1,000 / 5,000) sets how many recent lines a log view loads when it
   opens. A change applies to the next open, not to a view already open.
