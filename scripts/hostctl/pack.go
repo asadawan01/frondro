@@ -134,7 +134,7 @@ func packReadme(version string, steps upgradeSteps) []byte {
 	lines = append(lines, "```", "", "## On the remote host, in `~/<host_id>`", "", "```sh")
 	lines = append(lines, steps.remote...)
 	lines = append(lines, "```", "",
-		fmt.Sprintf("The log shows `nats connected`. Within one heartbeat the dashboard shows this host's agent at version `%s`.", version),
+		fmt.Sprintf("The log shows `nats connected`. Reload the host's page in the dashboard to confirm its version badge has cleared: the host then reports version `%s`.", version),
 		"")
 	return []byte(strings.Join(lines, "\n"))
 }

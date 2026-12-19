@@ -206,6 +206,8 @@ export const THEMED_SOURCES = [
   "app/error.tsx",
   // L2-M3-X05 (D6): wired files with markup no card listed — owner hotfixes dd9a708 / cef9bcc, W06's mark, the root layout.
   "src/features/sre/answerMarkdown.tsx", "src/features/sre/ThreadResizer.tsx", "src/ui/chatgptMark.tsx", "app/layout.tsx",
+  // L2-M4-W21 (D16): the host page's "Upgrade this host" panel.
+  "src/features/hosts/UpgradePanel.tsx",
 ];
 
 /** TSX with markup that scope §4.1 keeps behind the roadmap switch, unredesigned (§3.5.10 :259; L2-M3-X05 D6). */
