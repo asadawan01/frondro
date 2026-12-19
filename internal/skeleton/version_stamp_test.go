@@ -70,8 +70,8 @@ func makeBuildPathViolations(makefile string) (paths []string, found []string) {
 	return slices.Sorted(maps.Keys(builds)), found
 }
 
-// T1 (AC3): the real Makefile's build paths are exactly agent-bundle and up, each passing the resolved version; one
-// planted control per violation class.
+// T1 (AC3): the real Makefile's build paths are exactly agent-bundle, agent-upgrade-pack (L2-M4-I06 D3) and up, each
+// passing the resolved version; one planted control per violation class.
 func TestMakeBuildPathsPassVersion(t *testing.T) {
 	makefile := readRepoFile(t, "Makefile")
 	compose := `$(DOCKER) compose -f "$(STACK_COMPOSE_FILE)" --env-file "$(STACK_ENV_FILE)"`
@@ -91,8 +91,8 @@ func TestMakeBuildPathsPassVersion(t *testing.T) {
 			}
 			paths, found := makeBuildPathViolations(text)
 			if c.plant == "" {
-				if len(found) != 0 || !slices.Equal(paths, []string{"agent-bundle", "up"}) {
-					t.Errorf("build paths %q (want [agent-bundle up]), findings %q", paths, found)
+				if len(found) != 0 || !slices.Equal(paths, []string{"agent-bundle", "agent-upgrade-pack", "up"}) {
+					t.Errorf("build paths %q (want [agent-bundle agent-upgrade-pack up]), findings %q", paths, found)
 				}
 				return
 			}

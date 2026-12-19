@@ -4,8 +4,8 @@
 // packages/subjects and github.com/nats-io/nats.go, and never os/exec: it shells out to nothing,
 // and it connects only for remove (when it has an identity to revoke) and rotate -finish, which
 // push APP to the server as an in-memory SYS user over tls:// (spec L1-M1-I04 D14; spec L1-M1-I05
-// D6, D12; spec L1-M3-I09 D9, D11). init, add, pki, check, bundle and plain rotate connect to
-// nothing.
+// D6, D12; spec L1-M3-I09 D9, D11). init, add, pki, check, bundle, pack and plain rotate connect
+// to nothing.
 //
 // Usage:
 //
@@ -21,6 +21,8 @@
 //	check  verify every registered host has exactly one live identity and every identity a host
 //	bundle write <state>/bundles/<host_id>/ for a remote host: the agent unit, agent.env, .creds, CA
 //	       and README (`make agent-bundle` adds the image; spec L1-M3-I10)
+//	pack   write <state>/upgrade/<version>/ for every host: the agent unit and README-upgrade.md
+//	       (`make agent-upgrade-pack` adds the image; spec L2-M4-I06)
 //	pki    create the dev CA once and (re)issue the NATS server certificate (`make pki`)
 //
 // State directory layout (spec L1-M1-I04 §6.3, spec L1-M1-I05 §6.2; modes are enforced where the
@@ -61,6 +63,9 @@
 //	<state>/bundles/                  0700  one directory per bundled host (tracker S4; spec L1-M3-I10)
 //	<state>/bundles/<id>/             0700  docker-compose.yml, agent.env, agent-<id>.creds, ca.crt,
 //	                                        README.md (0644 each); agent-image.tar from make agent-bundle
+//	<state>/upgrade/                  0700  one directory per pack version (spec L2-M4-I06 D5)
+//	<state>/upgrade/<version>/        0700  docker-compose.yml, README-upgrade.md (0644 each); agent-image.tar
+//	                                        from make agent-upgrade-pack; no secret
 //
 // Inputs: HOSTCTL_STATE_DIR (default .hostctl), NATS_TLS_SERVER_NAMES and, for pki, bundle and the
 // default -server of remove and rotate -finish (tls://<NATS_PUBLISH_ADDR>:4222, CA <state>/pki/ca.crt),
@@ -68,7 +73,7 @@
 // read from the process env, then -env-file (default .env); an empty value is unset (D2). A
 // relative state directory resolves against the working directory, which is the repository root
 // under make (D3). init reads -permissions, -streams and -server-conf, add reads -registry-seed,
-// bundle reads -unit and -env-example (all repository files, never written); bundle also copies
+// bundle reads -unit and -env-example, pack reads -unit (all repository files, never written); bundle also copies
 // AGENT_HEARTBEAT_INTERVAL and LOG_LEVEL into agent.env. init sizes APP's JetStream disk from the streams'
 // max_bytes total, each overridable by <NAME>_MAX_BYTES as provision-streams reads it, plus 64 MiB,
 // and refuses a total above the server conf's max_file_store (spec L1-M2-I08 §6.3, D3, D4). init also
@@ -84,9 +89,9 @@
 // unknown, unregistered or last host, a missing registry, identity or PKI file, an unverifiable or
 // revoked identity or rotation record, a rotation pending or absent, a publish address not on the
 // server certificate, a dial, TLS or auth failure, no responder, a reply other than code 200, a
-// non-regular file in the state directory, an invalid secrets/logstore_password, or check finding an
-// inconsistency); 2 = invalid local input (subcommand, flags, env file, names, publish address, host
-// id, -server other than tls://host:port, -docker-gid, -unit, -env-example, stream definitions,
+// non-regular file in the state directory, an invalid secrets/logstore_password, a foreign entry in a
+// pack directory, or check finding an inconsistency); 2 = invalid local input (subcommand, flags, env file, names, publish address, host
+// id, -server other than tls://host:port, -docker-gid, -unit, -env-example, -version, stream definitions,
 // server conf, an APP disk above max_file_store, a log store setting, a placeholder secret with
 // PUBLISH_ADDR off loopback). Help exits
 // 0. No seed, private key, JWT, PEM or password is ever written to stdout or stderr; public nkeys are printed
@@ -157,6 +162,7 @@ var subcommands = []subcommand{
 	{name: "rotate", summary: rotateSummary, run: runRotate},
 	{name: "check", summary: checkSummary, run: runCheck},
 	{name: "bundle", summary: bundleSummary, run: runBundle},
+	{name: "pack", summary: packSummary, run: runPack},
 	{name: "pki", summary: pkiSummary, run: runPKI},
 }
 

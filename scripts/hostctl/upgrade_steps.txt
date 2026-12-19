@@ -1,0 +1,7 @@
+central: make agent-upgrade-pack
+central: scp -p <state>/upgrade/<version>/* <remote>:<host_id>/
+remote: cd ~/<host_id>
+remote: docker load -i agent-image.tar
+remote: docker compose --env-file agent.env up -d
+remote: docker compose --env-file agent.env logs --tail 20 agent
+note: Upgrade the central host first: an agent with the log archive on exits 1 while it is newer than the central stack.

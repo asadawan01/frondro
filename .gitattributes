@@ -15,3 +15,5 @@ apps/web/app/fonts/OFL.txt text eol=lf
 release/** text eol=lf
 # The MCP server's icon (L2-M4-B09 D4): go:embed sends its bytes, so LF on every host.
 apps/backend/internal/mcp/*.svg text eol=lf
+# The pinned upgrade steps (L2-M4-I06 D11): go:embed and the web panel test read them byte for byte.
+scripts/hostctl/upgrade_steps.txt text eol=lf
