@@ -61,7 +61,8 @@
 #                         probe the running logstore; tests set it; L1-M8-I12 D10), optionally followed
 #                         by the metric stores' "<floor_bytes> <budget_bytes> <raw_kib> <rollup_kib>"
 #                         (L2-M1-I01 D12; with 4 fields the metrics line is skipped)
-#   STACK_VERSION         the version every image `make up` and `make agent-bundle` build is stamped with (build args
+#   STACK_VERSION         the version every image `make up`, `make agent-bundle` and `make agent-upgrade-pack` build is
+#                         stamped with (build args
 #                         AGENT_VERSION, BACKEND_VERSION, WEB_VERSION, SRE_AGENT_VERSION and the image label
 #                         org.opencontainers.image.version); empty (default) = `git describe --tags --match 'v*' --dirty
 #                         --always`, else dev with a warning; refused unless [0-9A-Za-z][0-9A-Za-z._+-]*, at most 64
@@ -127,7 +128,7 @@ RESOLVE_STACK_VERSION = ver='$(subst ','\'',$(STACK_VERSION))'; \
 	case "$$ver" in -*|*[!0-9A-Za-z._+-]*) echo "make $@: version \"$$ver\" is not a usable image version (letters, digits, . _ + -, at most 64 bytes, not starting with -)" >&2; exit 2;; esac; \
 	if [ $${\#ver} -gt 64 ]; then echo "make $@: version \"$$ver\" is longer than 64 bytes" >&2; exit 2; fi
 
-.PHONY: build test test-integration test-exclusive lint fmt up down logs disk-check pki agent-bundle version drills proto proto-check gates web-deps python-deps python-env-check python-lint python-typecheck python-test sre-config-valid
+.PHONY: build test test-integration test-exclusive lint fmt up down logs disk-check pki agent-bundle agent-upgrade-pack version drills proto proto-check gates web-deps python-deps python-env-check python-lint python-typecheck python-test sre-config-valid
 
 ## build — compile every Go package in the module
 build:
@@ -400,8 +401,29 @@ agent-bundle:
 	platform="$$($(DOCKER) image inspect -f '{{.Os}}/{{.Architecture}}' docker-observability-agent | tr -d '\r')"; \
 	printf '%s\n' "make agent-bundle: $$dir holds host $(HOST)'s bundle; agent-image.tar is $$platform only (multi-architecture images are L3); copy the directory to the host (README.md)"
 
-## version — print the version `make up` and `make agent-bundle` stamp into every image they build: STACK_VERSION if set,
-## else git describe --tags --match 'v*' --dirty --always, else dev (L2-M4-I05 D1, D17); exits 2 on a malformed value
+## agent-upgrade-pack — write <state>/upgrade/<version>/, the upgrade pack every remote host shares: hostctl pack writes the
+## agent unit and README-upgrade.md, then the agent image is built once with `make version`'s string, refused unless it carries
+## that string as its org.opencontainers.image.version label, and saved there as agent-image.tar (L2-M4-I06 D2-D4, D16).
+## No HOST, no docker group id, no agent.env or .creds: a host keeps its settings. make agent-bundle stays for first installs
+## and rotations. A version ending -dirty is a notice; dev is refused (D6, D7).
+agent-upgrade-pack:
+	@$(RESOLVE_STACK_VERSION); \
+	echo "==> go run ./scripts/hostctl pack -env-file $(STACK_ENV_FILE) -version $$ver"; \
+	out="$$(go run ./scripts/hostctl pack -env-file "$(STACK_ENV_FILE)" -version "$$ver")"; rc=$$?; printf '%s\n' "$$out"; \
+	if [ $$rc -ne 0 ]; then echo "make agent-upgrade-pack: hostctl pack failed" >&2; exit 1; fi; \
+	dir="$$(printf '%s\n' "$$out" | sed -n 's/^hostctl pack: pack directory //p' | tr '\\' '/')"; \
+	if [ -z "$$dir" ]; then echo "make agent-upgrade-pack: hostctl pack printed no pack directory" >&2; exit 1; fi; \
+	echo "==> STACK_VERSION=$$ver docker compose -f $(STACK_COMPOSE_FILE) --env-file $(STACK_ENV_FILE) build agent"; \
+	STACK_VERSION="$$ver" $(DOCKER) compose -f "$(STACK_COMPOSE_FILE)" --env-file "$(STACK_ENV_FILE)" build agent; \
+	info="$$($(DOCKER) image inspect -f '{{.Os}}/{{.Architecture}} {{index .Config.Labels "org.opencontainers.image.version"}}' docker-observability-agent | tr -d '\r')"; \
+	platform="$${info%% *}"; label="$${info#* }"; \
+	if [ "$$label" != "$$ver" ]; then echo "make agent-upgrade-pack: the built agent image is labelled \"$$label\", not $$ver; nothing saved" >&2; exit 1; fi; \
+	printf '%s\n' "==> docker save -o $$dir/agent-image.tar docker-observability-agent"; \
+	$(DOCKER) save -o "$$dir/agent-image.tar" docker-observability-agent; \
+	printf '%s\n' "make agent-upgrade-pack: $$dir is pack $$ver for every host; agent-image.tar is $$platform only; copy it into each host's bundle directory (README-upgrade.md, operator runbook 9.2)"
+
+## version — print the version `make up`, `make agent-bundle` and `make agent-upgrade-pack` stamp into every image they
+## build: STACK_VERSION if set, else git describe --tags --match 'v*' --dirty --always, else dev (L2-M4-I05 D1, D17); exits 2 on a malformed value
 version:
 	@$(RESOLVE_STACK_VERSION); printf '%s\n' "$$ver"
 

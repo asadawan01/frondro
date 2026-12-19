@@ -28,6 +28,7 @@ does not copy it.
 | `<central-ipv4>` | the one IPv4 address the central host publishes NATS on (§1) |
 | `<remote>` | the remote host for `ssh` and `scp`, as `user@host` |
 | `<gid>` | the remote host's docker group id (§2) |
+| `<version>` | the version `make version` prints, which names the upgrade pack's directory (§9.2, §12) |
 
 The host id in the examples is the literal `host_03`. Use your own id everywhere if it differs. A
 placeholder left in place fails before anything runs: bash reads `<gid>` as a redirect from a file
@@ -45,8 +46,8 @@ that does not exist, and inside quotes `hostctl` refuses the value.
   is never re-minted. Hosts change only through `hostctl`. Users are added by hand, as §11.1 shows, and
   count from the backend's next start. Never edit the seed.
 
-**Never run hostctl concurrently.** It takes no lock. That includes `make up` and
-`make agent-bundle`, which both run it.
+**Never run hostctl concurrently.** It takes no lock. That includes `make up`, `make agent-bundle`
+and `make agent-upgrade-pack`, which all run it.
 
 **A bundle holds a secret.** `<state>/bundles/host_03/agent-host_03.creds` is the host's NATS
 credential, with its private seed. Never commit it, mail it or share it. It travels only by `scp` to
@@ -494,6 +495,15 @@ go run ./scripts/hostctl check
 go run ./scripts/hostctl bundle -docker-gid <gid> host_03
 ```
 
+**`pack`:** write `<state>/upgrade/<version>/` (the agent unit and `README-upgrade.md`), the upgrade
+pack every host shares. `make agent-upgrade-pack` runs it with the version it resolves, then adds
+`agent-image.tar` (§9.2).
+
+```sh
+# central host, repository root
+go run ./scripts/hostctl pack -version <version>
+```
+
 **`pki`:** create the dev CA once, and issue or reissue the NATS server certificate. `make up` and
 `make pki` run it.
 
@@ -598,16 +608,20 @@ docker system df -v
 
 ### 9.2 Upgrading remote bundles
 
-Upgrade the central host first (§9.1). A remote agent with the archive on exits 1 on its first archive
-publish while the central host lacks it; such a remote sets `LOG_ARCHIVE_MAX_CONTAINERS=0` (§9.5) until
-the central host is upgraded. Build and copy the bundle, central host, repository root:
+Upgrade the central host first: an agent with the log archive on exits 1 while it is newer than the
+central stack. Until the central host is upgraded, such a remote can set `LOG_ARCHIVE_MAX_CONTAINERS=0`
+(§9.5). Build the upgrade pack right after upgrading the central host (§9.1), from the same tree, so
+both report one version (§12). The pack holds the agent image, the unit and `README-upgrade.md`, and
+nothing host-specific, so one pack serves every host. Build it and copy it into the host's bundle
+directory, central host, repository root:
 
 ```sh
-make agent-bundle HOST=host_03 BUNDLE_ARGS="-docker-gid <gid>"
-scp -rp <state>/bundles/host_03 <remote>:
+make agent-upgrade-pack
+scp -p <state>/upgrade/<version>/* <remote>:host_03/
 ```
 
-Install it, remote host, `~/host_03`:
+`<version>` is the version the last line of `make agent-upgrade-pack` names. Install it, remote host,
+`~/host_03`:
 
 ```sh
 cd ~/host_03
@@ -616,8 +630,14 @@ docker compose --env-file agent.env up -d
 docker compose --env-file agent.env logs --tail 20 agent
 ```
 
-The log shows `archive collector started`. The new `agent.env` replaces the old one: re-apply any
-line you had changed, as §9.5 does (a backup, then `>>`).
+The log shows `archive collector started`. The host keeps its `agent.env`, its `.creds` and `ca.crt`:
+the pack replaces only the image, the unit and its own README. Each version keeps its own directory
+under `<state>/upgrade/`, so an older pack can be installed the same way. A directory no host needs can
+be deleted.
+
+A full re-bundle, `make agent-bundle HOST=host_03 BUNDLE_ARGS="-docker-gid <gid>"` (§2), stays for a
+first install and after a rotation. Its new `agent.env` replaces the old one: re-apply any line you had
+changed, as §9.5 does (a backup, then `>>`).
 
 ### 9.3 Docker log rotation
 
@@ -1184,7 +1204,8 @@ sets `SRE_AGENT_ADDR=sre-agent:50051`. Unset, every `/api/sre/…` route answers
 
 ## 12. Versions
 
-`make up` and `make agent-bundle` stamp every image they build with one version string. The agent
+`make up`, `make agent-bundle` and `make agent-upgrade-pack` stamp every image they build with one
+version string. The agent
 reports it in its heartbeat, and the Overview shows it for each host. The central stack reports its own
 version as `centralVersion` in the response to `GET /api/v1/me`, and the Overview shows it once, as
 "Central" in the page header, so it reads beside each host's agent version. The host page shows the
@@ -1229,5 +1250,7 @@ docker image inspect -f '{{json .Config.Labels}}' docker-observability-agent
 The same command reads `docker-observability-backend` (which the archiver and the metrics writer
 also run) and `docker-observability-web`; `docker-observability-sre-agent` exists only after a
 `make up` with the `sre` profile. An image built with the same version as the central stack's reports
-the same string, and `make agent-bundle` saves an agent image stamped with the version `make version`
-prints at that moment.
+the same string, and `make agent-bundle` and `make agent-upgrade-pack` save an agent image stamped with
+the version `make version` prints at that moment; `make agent-upgrade-pack` refuses an image whose label
+differs. `make agent-upgrade-pack` refuses `dev`, and names a pack built from uncommitted changes
+`…-dirty` with a notice.
