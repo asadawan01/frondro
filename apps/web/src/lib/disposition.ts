@@ -56,6 +56,8 @@ export const DISPOSITION: Readonly<Record<string, Disposition>> = {
   "features/hosts/HostColumn.tsx": { kind: "wired", owner: "L1-M5-W07" },
   // 🔶22 choice 5a: the host page's "Removed — history kept" section, from `archived-containers`.
   "features/hosts/RemovedContainers.tsx": { kind: "wired", owner: "L1-M9-W20" },
+  // 🔶17: the admin-only "Upgrade this host" panel of copy-ready commands; the dashboard runs nothing.
+  "features/hosts/UpgradePanel.tsx": { kind: "wired", owner: "L2-M4-W21" },
   // The live inventory behind the host list's status badges (`events:<hostId>`, no polling).
   "features/hosts/liveInventory.ts": { kind: "wired", owner: "MVP-M4-W11" },
   "features/hosts/LiveContainers.tsx": { kind: "wired", owner: "MVP-M4-W11" },

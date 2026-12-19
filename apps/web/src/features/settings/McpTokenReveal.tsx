@@ -41,7 +41,7 @@ export function withCode(text: string): ReactNode {
   return text.split("`").map((part, i) => (i % 2 === 1 ? <code key={i}>{part}</code> : <Fragment key={i}>{part}</Fragment>));
 }
 
-function CopyBlock({ text, copyLabel }: { text: string; copyLabel: string }): React.JSX.Element {
+export function CopyBlock({ text, copyLabel }: { text: string; copyLabel: string }): React.JSX.Element {
   const ref = useRef<HTMLElement | null>(null);
   const [failed, setFailed] = useState(false);
   return (

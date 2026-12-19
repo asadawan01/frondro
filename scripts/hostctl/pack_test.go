@@ -60,6 +60,10 @@ func TestPackWritesHostIndependentPack(t *testing.T) {
 	if !strings.Contains(readme, "v0.0.0-test") {
 		t.Error("README-upgrade.md does not name its version")
 	}
+	// W21-G1 (D-375): the badge is confirmed after a reload, never promised within a heartbeat.
+	if !strings.Contains(readme, "Reload the host's page") || strings.Contains(readme, "Within one heartbeat") {
+		t.Error("README-upgrade.md must say to reload the host's page to confirm, and never \"Within one heartbeat\"")
+	}
 	for _, banned := range []string{"host_03", "://", "obs" + "."} { // assembled, so no-subject-literals passes it
 		if strings.Contains(readme, banned) {
 			t.Errorf("README-upgrade.md holds %q; the pack names no host, URL or subject", banned)

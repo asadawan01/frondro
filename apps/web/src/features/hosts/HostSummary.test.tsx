@@ -141,6 +141,31 @@ describe("HostSummary's host state", () => {
     expect(seen(), "dev").toEqual(["dev", "unknown", "Version unknown", true]);
   });
 
+  // W21-S1 (AC2; L2-M4-W21 D1, D2, D11) — the upgrade panel sits after the status notice and before the
+  // Containers hint, and follows the live agent version with no reload.
+  it("W21-S1 — the host page's upgrade panel: placed after the notice, following the live version", () => {
+    const factory = fakeClientFactory();
+    const view = render(
+      <SessionProvider initialMe={{ ...VIEWER, role: "admin", centralVersion: CENTRAL }}>
+        <FleetProvider hosts={[makeHost(HOST, { status: "unknown", agentVersion: null })]} centrifugoUrl={URL} createClient={factory.createClient}>
+          <HostSummary host={makeHost(HOST, { status: "unknown", agentVersion: null })} />
+        </FleetProvider>
+      </SessionProvider>,
+    );
+    const client = only(factory.clients);
+    const version = (agentVersion: string): void =>
+      act(() => client.subOn(eventsChannel(HOST)).emit("publication", { data: { ...hostStatusData(HOST, "online"), agentVersion } }));
+    const follows = (a: Element | null, b: Element | null): boolean => a !== null && b !== null && (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+    const panel = (): HTMLElement | null => view.queryByTestId("upgrade-panel");
+    const hint = view.container.querySelector(".hint-panel");
+
+    expect([panel()?.getAttribute("data-state"), follows(view.getByTestId("host-state"), panel()), follows(panel(), hint)]).toEqual(["unknown", true, true]);
+    version("v0.0.1");
+    expect(panel()?.getAttribute("data-state")).toBe("differs");
+    version(CENTRAL);
+    expect(panel()).toBeNull();
+  });
+
   // W20-S2 (AC1, AC3; D7, D10, D12) — every role reads the Agent row; only an admin gets the badge.
   it("W20-S2 — a non-admin sees the Agent row and no badge", () => {
     const view = render(

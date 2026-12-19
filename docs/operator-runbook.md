@@ -630,10 +630,18 @@ docker compose --env-file agent.env up -d
 docker compose --env-file agent.env logs --tail 20 agent
 ```
 
-The log shows `archive collector started`. The host keeps its `agent.env`, its `.creds` and `ca.crt`:
-the pack replaces only the image, the unit and its own README. Each version keeps its own directory
-under `<state>/upgrade/`, so an older pack can be installed the same way. A directory no host needs can
-be deleted.
+The log shows `nats connected`, and `archive collector started` when the archive is on. The host keeps
+its `agent.env`, its `.creds` and `ca.crt`: the pack replaces only the image, the unit and its own
+README. Each version keeps its own directory under `<state>/upgrade/`, so an older pack can be installed
+the same way. A directory no host needs can be deleted.
+
+An administrator finds these commands filled in for each host on its page in the dashboard, under
+**Upgrade this host**, shown while the host's version badge says it differs from the central stack or
+its version is unknown. After `up -d`, reload the host's page to confirm the badge has cleared.
+
+A host whose agent predates the log archive backfills every log line Docker still holds on its first
+start. To set a floor first, append `LOG_ARCHIVE_BACKFILL_MAX_AGE` to its `agent.env` (for example
+`720h`, the last 30 days), as §9.5 appends a line: a backup, then `>>`.
 
 A full re-bundle, `make agent-bundle HOST=host_03 BUNDLE_ARGS="-docker-gid <gid>"` (§2), stays for a
 first install and after a rotation. Its new `agent.env` replaces the old one: re-apply any line you had
