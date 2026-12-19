@@ -11,6 +11,7 @@ import { containerView } from "@/features/containers/view";
 import { HostColumnView } from "@/features/hosts/HostColumn";
 import { HostSummary } from "@/features/hosts/HostSummary";
 import { makeHost } from "@/lib/fleet/fixtures";
+import { SessionProvider } from "@/lib/session";
 
 import AppError from "../error";
 import RootNotFound from "../not-found";
@@ -57,7 +58,16 @@ describe("the fleet Overview is home", () => {
         link: "Back to Overview",
         node: <HostColumnView hostId="host_01" hostName="Local Docker host" view={containerView(404, { version: 1, error: "host_not_found" })} onHosts={() => undefined} />,
       },
-      { name: "HostSummary crumb", link: "Hosts", node: <HostSummary host={makeHost("host_01")} /> },
+      {
+        // `L2-M4-W20` D11: the version badge reads the session, as the app shell always provides.
+        name: "HostSummary crumb",
+        link: "Hosts",
+        node: (
+          <SessionProvider initialMe={{ username: "viewer", displayName: "viewer", email: "", role: "viewer" }}>
+            <HostSummary host={makeHost("host_01")} />
+          </SessionProvider>
+        ),
+      },
     ];
 
     for (const row of rows) {

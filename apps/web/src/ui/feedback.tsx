@@ -5,21 +5,44 @@
  * word, so it survives a colour-vision difference and a greyscale screenshot.
  */
 
-import { Check, CircleAlert, CircleCheck, CircleDashed, CirclePause, CircleX, Info, RefreshCw, TriangleAlert, Trash2, WifiOff, type LucideIcon } from "lucide-react";
+import { ArrowLeftRight, Check, CircleAlert, CircleCheck, CircleDashed, CirclePause, CircleX, Info, RefreshCw, TriangleAlert, Trash2, WifiOff, type LucideIcon } from "lucide-react";
 import { useSyncExternalStore, type ReactNode } from "react";
 
+import { agentVersionBadgeText, compareAgentVersion } from "@/lib/agentVersion";
 import type { ContainerState, Host } from "@/lib/api/types";
 import { isRoadmapEnabled } from "@/lib/roadmap";
+import { useSession } from "@/lib/session";
 import { protoFlags, useStore } from "@/lib/store";
 import type { HostStatusReasonType } from "@/types/envelopes";
 
 type Tone = "green" | "orange" | "red" | "yellow" | "blue" | "purple" | "gray";
 
-export function Badge({ tone = "gray", icon: Icon, children }: { tone?: Tone; icon?: LucideIcon; children: ReactNode }): React.JSX.Element {
+export function Badge({ tone = "gray", icon: Icon, className, children }: { tone?: Tone; icon?: LucideIcon; className?: string; children: ReactNode }): React.JSX.Element {
   return (
-    <span className={`badge ${tone === "gray" ? "" : `badge--${tone}`} ${Icon ? "" : "badge--plain"}`}>
+    <span className={`badge ${tone === "gray" ? "" : `badge--${tone}`} ${Icon ? "" : "badge--plain"}${className === undefined ? "" : ` ${className}`}`}>
       {Icon && <Icon />}
       {children}
+    </span>
+  );
+}
+
+/**
+ * The agent's version against the central stack's (`L2-M4-W20` D2–D8; 🔶17 R1, R7): admins only, and
+ * nothing when they match. The words carry the state, and the tint and icon repeat it. The gate only
+ * hides the badge; both versions stay readable by every role (D12, invariant 11).
+ */
+export function AgentVersionBadge({ agentVersion }: { agentVersion: string | null }): React.JSX.Element | null {
+  const { me, can } = useSession();
+  if (!can("admin")) return null;
+  const state = compareAgentVersion(agentVersion, me?.centralVersion);
+  const text = agentVersionBadgeText(state);
+  if (text === null) return null;
+  const differs = state.kind === "differs";
+  return (
+    <span data-testid="agent-version-badge" data-state={state.kind}>
+      <Badge tone={differs ? "orange" : "gray"} icon={differs ? ArrowLeftRight : CircleDashed} className="badge--version">
+        {text}
+      </Badge>
     </span>
   );
 }

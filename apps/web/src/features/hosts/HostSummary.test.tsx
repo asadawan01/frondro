@@ -8,6 +8,8 @@ import { fakeClientFactory, only } from "@/lib/centrifuge/fake";
 import { connection } from "@/lib/connection";
 import { hostStatusData, makeHost } from "@/lib/fleet/fixtures";
 import { FleetProvider } from "@/lib/fleet/FleetProvider";
+import { SessionProvider } from "@/lib/session";
+import type { Me } from "@/types/api";
 import type { HostStatusReasonType, HostStatusValueType } from "@/types/envelopes";
 import { hostStatusText } from "@/ui/feedback";
 
@@ -17,6 +19,8 @@ import type { FetchArchived } from "./RemovedContainers";
 const HOST = "host_01";
 const OTHER = "host_02";
 const URL = "ws://127.0.0.1:8000/connection/websocket";
+const VIEWER: Me = { username: "viewer", displayName: "viewer", email: "", role: "viewer" };
+const CENTRAL = "v0.1.0-49-g626e1bf";
 
 beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => undefined)));
@@ -35,9 +39,11 @@ describe("HostSummary's host state", () => {
   it("W05-S1 — the notice follows this host's live status, distinctly per state, and never writes the connection label", () => {
     const factory = fakeClientFactory();
     const view = render(
-      <FleetProvider hosts={[makeHost(HOST, { status: "unknown" }), makeHost(OTHER, { status: "unknown" })]} centrifugoUrl={URL} createClient={factory.createClient}>
-        <HostSummary host={makeHost(HOST, { status: "unknown" })} />
-      </FleetProvider>,
+      <SessionProvider initialMe={VIEWER}>
+        <FleetProvider hosts={[makeHost(HOST, { status: "unknown" }), makeHost(OTHER, { status: "unknown" })]} centrifugoUrl={URL} createClient={factory.createClient}>
+          <HostSummary host={makeHost(HOST, { status: "unknown" })} />
+        </FleetProvider>
+      </SessionProvider>,
     );
     const client = only(factory.clients);
     const status = (hostId: string, value: HostStatusValueType, reasons: HostStatusReasonType[] = []): void =>
@@ -73,7 +79,11 @@ describe("HostSummary's host state", () => {
     expect(new Set(texts).size, "each state says something different").toBe(3);
     view.unmount();
 
-    const fallback = render(<HostSummary host={makeHost(HOST, { status: "offline" })} />);
+    const fallback = render(
+      <SessionProvider initialMe={VIEWER}>
+        <HostSummary host={makeHost(HOST, { status: "offline" })} />
+      </SessionProvider>,
+    );
     expect(fallback.container.querySelector('[data-testid="host-state"]')?.getAttribute("data-status"), "no provider: the server Host").toBe("offline");
     expect(fallback.container.querySelector('[data-testid="host-state"] [role="status"]')).not.toBeNull();
   });
@@ -84,7 +94,11 @@ describe("HostSummary's host state", () => {
     const empty: FetchArchived = async () => ({ ok: true, value: [] });
     const statuses: [HostStatusValueType, HostStatusReasonType[]][] = [["online", []], ["degraded", ["heartbeat_late"]], ["offline", []], ["unknown", []]];
     for (const [status, reasons] of statuses) {
-      const view = render(<HostSummary host={makeHost(HOST, { status, reasons, description: "Build runners" })} fetchArchived={empty} />);
+      const view = render(
+        <SessionProvider initialMe={VIEWER}>
+          <HostSummary host={makeHost(HOST, { status, reasons, description: "Build runners" })} fetchArchived={empty} />
+        </SessionProvider>,
+      );
       expect([view.getByTestId("host-name").textContent, view.queryAllByText("Build runners").length > 0], status).toEqual([`Host ${HOST}`, true]);
       expect([view.queryByText("Containers"), view.queryByText("Select one on the left to see its logs and stats")].every((el) => el !== null), status).toBe(true);
       expect([view.queryByText("About this host") !== null, view.container.querySelector("dd.mono")?.textContent], status).toEqual([true, HOST]);
@@ -96,5 +110,44 @@ describe("HostSummary's host state", () => {
       else expect([notice?.querySelector("svg") !== null, notice?.textContent?.startsWith(hostStatusText({ status, reasons }))], status).toEqual([true, true]);
       view.unmount();
     }
+  });
+
+  // W20-S1 (AC1, AC3; D2, D6, D10) — the host page's "About this host" → "Agent" row, for an admin:
+  // the badge follows the live fleet value through every state with no reload, and stays in About.
+  it("W20-S1 — the host page's Agent row: an admin's badge follows the live version", () => {
+    const factory = fakeClientFactory();
+    const view = render(
+      <SessionProvider initialMe={{ ...VIEWER, role: "admin", centralVersion: CENTRAL }}>
+        <FleetProvider hosts={[makeHost(HOST, { agentVersion: null })]} centrifugoUrl={URL} createClient={factory.createClient}>
+          <HostSummary host={makeHost(HOST, { agentVersion: null })} />
+        </FleetProvider>
+      </SessionProvider>,
+    );
+    const client = only(factory.clients);
+    const version = (agentVersion: string): void =>
+      act(() => client.subOn(eventsChannel(HOST)).emit("publication", { data: { ...hostStatusData(HOST, "online"), agentVersion } }));
+    const seen = (): [string | null | undefined, string | null, string | null | undefined, boolean] => {
+      const badge = view.queryByTestId("agent-version-badge");
+      return [view.getByTestId("host-agent-version").textContent, badge?.getAttribute("data-state") ?? null, badge?.textContent, badge === null || badge.closest("dl.kv") === view.getByTestId("host-agent-version").closest("dl.kv")];
+    };
+
+    expect(seen(), "no version").toEqual(["—", "unknown", "Version unknown", true]);
+    expect(view.getByTestId("agent-version-badge").querySelector("svg"), "an icon beside the word").not.toBeNull();
+    version("v0.1.0");
+    expect(seen(), "another version").toEqual(["v0.1.0", "differs", `Differs from central (${CENTRAL})`, true]);
+    version(CENTRAL);
+    expect(seen(), "matching").toEqual([CENTRAL, null, undefined, true]);
+    version("dev");
+    expect(seen(), "dev").toEqual(["dev", "unknown", "Version unknown", true]);
+  });
+
+  // W20-S2 (AC1, AC3; D7, D10, D12) — every role reads the Agent row; only an admin gets the badge.
+  it("W20-S2 — a non-admin sees the Agent row and no badge", () => {
+    const view = render(
+      <SessionProvider initialMe={{ ...VIEWER, centralVersion: CENTRAL }}>
+        <HostSummary host={makeHost(HOST, { agentVersion: "v0.1.0" })} />
+      </SessionProvider>,
+    );
+    expect([view.getByTestId("host-agent-version").textContent, view.queryByTestId("agent-version-badge")]).toEqual(["v0.1.0", null]);
   });
 });
