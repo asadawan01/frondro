@@ -552,7 +552,8 @@ func TestMakeUpRefusesPlaceholdersOffLoopback(t *testing.T) {
 		t.Fatal(err)
 	}
 	state := filepath.Join(tmp, "state")
-	env := []string{"GOPROXY=off", "HOSTCTL_STATE_DIR=" + filepath.ToSlash(state), "PUBLISH_ADDR="}
+	// up resolves its version first; a literal keeps git out of the test (L2-M4-I05 D11).
+	env := []string{"GOPROXY=off", "HOSTCTL_STATE_DIR=" + filepath.ToSlash(state), "PUBLISH_ADDR=", "STACK_VERSION=v0.0.0-test"}
 	for _, key := range keys {
 		env = append(env, key+"=") // a developer's shell would otherwise win over the file
 	}

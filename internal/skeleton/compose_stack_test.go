@@ -223,7 +223,7 @@ func webServiceViolations(web composeService, inNetworkHosts []string) []string 
 
 	exactKeys("environment", web.Environment, "BACKEND_ORIGIN", "BROWSER_LOG_BUFFER_MAX", "CENTRIFUGO_BROWSER_URL",
 		"SRE_AGENT_ADDR", "SRE_AGENT_SHARED_SECRET_FILE")
-	exactKeys("build.args", web.Build.Args, "NEXT_PUBLIC_ROADMAP_UI")
+	exactKeys("build.args", web.Build.Args, "NEXT_PUBLIC_ROADMAP_UI", "WEB_VERSION") // WEB_VERSION: the image label only (L2-M4-I05 D8)
 	if got := value(web.Build.Args, "NEXT_PUBLIC_ROADMAP_UI"); got != "off" {
 		found = append(found, "build arg NEXT_PUBLIC_ROADMAP_UI defaults to "+strconv.Quote(got)+`, want "off" (MVP_SCOPE.md §4.1)`)
 	}
@@ -355,7 +355,8 @@ var envExamplePinned = []string{"PUBLISH_ADDR", "NATS_PUBLISH_ADDR", "DASHBOARD_
 	"METRICSTORE_RAW_RETENTION", "METRICSTORE_ROLLUP_RETENTION", "METRICSTORE_MEMORY_PERCENT", "METRICSTORE_MEMORY_LIMIT",
 	"METRICSTORE_MIN_FREE_DISK_BYTES", "METRICSTORE_USERNAME", "METRICSTORE_QUERY_TIMEOUT", "METRICS_ROLLUP_RESOLUTION",
 	"METRICS_ROLLUP_MAX_DISK", "OBS_METRICS_MAX_AGE", "SRE_AGENT_CPUS", "SRE_AGENT_MEMORY_LIMIT", // L2-M3-I02 D19
-	"SRE_AGENT_ADDR"} // L2-M3-W04 D20: commented in .env.example, so the render is off whatever the shell says
+	"SRE_AGENT_ADDR", // L2-M3-W04 D20: commented in .env.example, so the render is off whatever the shell says
+	"STACK_VERSION"}  // L2-M4-I05: commented in .env.example, so the render stamps dev whatever the shell says
 
 // composeModel renders the compose file with every profile enabled and each credential
 // forced to a sentinel through the process env, which beats --env-file (spec §7 gotcha 2).
@@ -1800,7 +1801,7 @@ func validStack(publishAddr, natsAddr string) map[string]composeService {
 		return []composePort{{HostIP: hostIP, Target: target, Published: strconv.Itoa(target)}}
 	}
 	var web, centrifugo, nats, backend composeService
-	web.Build.Args = map[string]*string{"NEXT_PUBLIC_ROADMAP_UI": str("off")}
+	web.Build.Args = map[string]*string{"NEXT_PUBLIC_ROADMAP_UI": str("off"), "WEB_VERSION": str("dev")}
 	web.Environment = map[string]*string{
 		"BACKEND_ORIGIN":               str("http://backend:8080"),
 		"CENTRIFUGO_BROWSER_URL":       str("ws://" + publishAddr + ":8000/connection/websocket"),

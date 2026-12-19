@@ -1,5 +1,5 @@
 # Backend image (MVP-M1-B01). The build context is the repository root, where the one Go module lives:
-#   docker build -f apps/backend/Dockerfile .
+#   docker build -f apps/backend/Dockerfile [--build-arg BACKEND_VERSION=<v>] .
 # Minimal and shell-less (ARCHITECTURE.md §36). No HEALTHCHECK here: compose execs
 # `/backend healthcheck`, which needs no shell or wget (spec MVP-M1-B01 D2).
 
@@ -32,3 +32,6 @@ COPY --from=build /out/metrics-writer /metrics-writer
 COPY --from=build --chown=65532:65532 /out/state/ /var/lib/backend/
 EXPOSE 8080
 ENTRYPOINT ["/backend"]
+# One version per build (spec L2-M4-I05 D6): the same build arg the three ldflags above embed; dev outside the Makefile.
+ARG BACKEND_VERSION=dev
+LABEL org.opencontainers.image.version="${BACKEND_VERSION}"

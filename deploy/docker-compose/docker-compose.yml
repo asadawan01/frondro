@@ -5,6 +5,10 @@
 #   make logs   follows every profile's logs
 #   make gates  validates this file against .env.example with all profiles
 #
+# Versions (L2-M4-I05): every built service maps its version build arg to ${STACK_VERSION:-dev}; `make up`
+# and `make agent-bundle` set STACK_VERSION to the one version `make version` prints, so each image they
+# build carries it (ldflags and the org.opencontainers.image.version label); any other build reports dev.
+#
 # Profiles (L1-M1-I07): `COMPOSE_PROFILES=multihost make up` (process env or .env) adds agent_02, a
 # second agent as host_02 on the same Docker daemon; `make up` first registers it with
 # `hostctl add -exist-ok host_02`. The default `make up` runs one agent and removes a leftover
@@ -166,6 +170,8 @@ services:
     build:
       context: ../..
       dockerfile: apps/backend/Dockerfile
+      args:
+        BACKEND_VERSION: ${STACK_VERSION:-dev}   # make up passes the resolved version; dev outside the Makefile (spec L2-M4-I05 D1, D3)
     image: docker-observability-backend   # the name compose derives anyway; archiver runs this one build (spec L1-M8-I12 D11)
     environment:
       BACKEND_HTTP_ADDR: ":8080"
@@ -301,6 +307,8 @@ services:
     build:
       context: ../..
       dockerfile: apps/agent/Dockerfile
+      args:
+        AGENT_VERSION: ${STACK_VERSION:-dev}   # make up and make agent-bundle pass the resolved version; dev outside the Makefile (spec L2-M4-I05 D1, D3)
     image: docker-observability-agent   # the name compose derives anyway; agent_02 runs this one build (spec L1-M1-I07 D5)
     environment:
       HOST_ID: host_01                  # the host `make up` mints (`hostctl add -exist-ok host_01`); its .creds carries tag host:host_01
@@ -692,6 +700,7 @@ services:
       dockerfile: Dockerfile
       args:
         NEXT_PUBLIC_ROADMAP_UI: ${NEXT_PUBLIC_ROADMAP_UI:-off}
+        WEB_VERSION: ${STACK_VERSION:-dev}   # the image label only, never the browser bundle (spec L2-M4-I05 D1, D3, D8)
     environment:
       BACKEND_ORIGIN: http://backend:8080
       CENTRIFUGO_BROWSER_URL: ${CENTRIFUGO_BROWSER_URL:-ws://${PUBLISH_ADDR:-127.0.0.1}:8000/connection/websocket}
@@ -736,6 +745,8 @@ services:
     build:
       context: ../../apps/sre-agent
       dockerfile: Dockerfile
+      args:
+        SRE_AGENT_VERSION: ${STACK_VERSION:-dev}   # make up passes the resolved version; dev outside the Makefile (spec L2-M4-I05 D1, D3)
     user: "65532:65532"
     read_only: true
     tmpfs:

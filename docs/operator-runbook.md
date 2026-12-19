@@ -1181,3 +1181,46 @@ sets `SRE_AGENT_ADDR=sre-agent:50051`. Unset, every `/api/sre/…` route answers
 - **After an upgrade whose checkpoints no longer load**, a resumed turn ends `FAILED` ("internal error"). Cancel
   the paused turns, or stop the agent and delete `checkpoints.sqlite` from the volume. The event log is kept, so
   every conversation stays readable even when it cannot resume.
+
+## 12. Versions
+
+`make up` and `make agent-bundle` stamp every image they build with one version string. The agent
+reports it in its heartbeat, and the Overview shows it for each host. The string takes one of these forms:
+
+| Version | Meaning |
+|---|---|
+| `v0.1.0` | built exactly at the release tag `v0.1.0` |
+| `v0.1.0-51-gcfbb9c3` | built 51 commits after `v0.1.0`, at commit `cfbb9c3` |
+| `…-dirty` (a suffix) | built with uncommitted changes to tracked files |
+| `cfbb9c3` (a bare hash) | no `v*` tag is reachable from the commit, usually a clone without its tags |
+| `dev` | built outside `make`, or from a copy of the source without git |
+
+`make` takes the string from `git describe --tags --match 'v*' --dirty --always`. When git gives
+nothing (no git installed, or a download instead of a clone), it prints a warning and the images
+report `dev`. A string outside letters, digits and `. _ + -`, longer than 64 characters, or starting
+with `-` stops `make up` before it changes anything.
+
+### 12.1 Fetch the tags, then check the string
+
+A clone needs its tags to give the release form; without them every build reports a bare hash. Fetch
+them, then print the string the next `make up` will stamp. Central host, repository root:
+
+```sh
+git fetch --tags
+make version
+```
+
+### 12.2 Read an image's version
+
+Each image carries the string as its `org.opencontainers.image.version` label. Central host,
+repository root:
+
+```sh
+docker image inspect -f '{{json .Config.Labels}}' docker-observability-agent
+```
+
+The same command reads `docker-observability-backend` (which the archiver and the metrics writer
+also run) and `docker-observability-web`; `docker-observability-sre-agent` exists only after a
+`make up` with the `sre` profile. An image built with the same version as the central stack's reports
+the same string, and `make agent-bundle` saves an agent image stamped with the version `make version`
+prints at that moment.

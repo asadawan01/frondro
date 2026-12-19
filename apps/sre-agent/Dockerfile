@@ -1,6 +1,6 @@
 # SRE agent image (L2-M3-I02; L2_SCOPE.md §3.1.7). The build context is apps/sre-agent alone, never the
 # repository root (apps/sre-agent/.dockerignore):
-#   docker build -f apps/sre-agent/Dockerfile apps/sre-agent
+#   docker build -f apps/sre-agent/Dockerfile [--build-arg SRE_AGENT_VERSION=<v>] apps/sre-agent
 # Multi-stage: uv builds the locked, non-editable environment; the runtime copies only that environment.
 # Both stages are one base pinned by digest, so the environment's interpreter link resolves. No Google
 # distroless image carries Python 3.12, so the runtime is the slim image (spec L2-M3-I02 D14); compose runs
@@ -31,3 +31,7 @@ ENV PATH=/app/.venv/bin:$PATH PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 USER 65532:65532
 ENTRYPOINT ["/app/.venv/bin/sre-agent"]
 CMD ["serve"]
+# One version per build (spec L2-M4-I05 D6): the image label only. Declared after this stage's RUN, so a new
+# version never reruns it.
+ARG SRE_AGENT_VERSION=dev
+LABEL org.opencontainers.image.version="${SRE_AGENT_VERSION}"

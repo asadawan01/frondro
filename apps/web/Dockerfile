@@ -1,6 +1,6 @@
 # Dashboard image (MVP-M4-W12). The build context is apps/web, never the repository root, so the
 # root .env cannot enter it; apps/web/.dockerignore keeps .env*, node_modules and .next out:
-#   docker build -f apps/web/Dockerfile apps/web
+#   docker build -f apps/web/Dockerfile [--build-arg WEB_VERSION=<v>] apps/web
 # A production `next build` with standalone output, run by a minimal, shell-less, non-root runtime
 # (ARCHITECTURE.md §36 image bullets). No HEALTHCHECK here: compose execs the image's own node
 # against /login, which needs no shell or wget (spec MVP-M4-W12 D11).
@@ -29,3 +29,7 @@ COPY --from=build --chown=65532:65532 /app/.next/standalone ./
 COPY --from=build --chown=65532:65532 /app/.next/static ./.next/static
 EXPOSE 3000
 CMD ["server.js"]
+# One version per build (spec L2-M4-I05 D6, D8): the image label only. Declared in this stage alone, so it never
+# reaches next build or the browser bundle and a new version keeps the build stage's cache.
+ARG WEB_VERSION=dev
+LABEL org.opencontainers.image.version="${WEB_VERSION}"
