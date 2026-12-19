@@ -11,6 +11,8 @@
  * when it is exactly `admin`, `operator` or `viewer`, and anything else is `"viewer"` — least
  * privilege, never a sign-out. The backend judges every admin route; the role here only decides
  * what the shell shows. The display fields are derived rather than invented (`MVP-M4-W03` D4).
+ * Since `L2-M4-W19` (D6) `/me` also carries `centralVersion`, the backend's build version: it is
+ * kept only when it is a non-empty string, and otherwise the key is absent.
  */
 
 import type { MeResponse } from "@/lib/api/types";
@@ -21,10 +23,18 @@ function roleOf(value: unknown): Role {
 }
 
 export function meFromResponse(body: unknown): Me | null {
-  const user = (body as MeResponse | null)?.user;
+  const response = body as MeResponse | null;
+  const user = response?.user;
   const username = user?.username;
   if (typeof username !== "string" || username === "") {
     return null;
   }
-  return { username, displayName: username, email: "", role: roleOf(user?.role) };
+  const centralVersion: unknown = response?.centralVersion;
+  return {
+    username,
+    displayName: username,
+    email: "",
+    role: roleOf(user?.role),
+    ...(typeof centralVersion === "string" && centralVersion !== "" ? { centralVersion } : {}),
+  };
 }

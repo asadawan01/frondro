@@ -34,7 +34,9 @@ import type { FleetHost } from "@/lib/fleet/fleetStore";
 import { formatRelative } from "@/lib/format";
 import { useNow } from "@/lib/hooks";
 import { Roadmap } from "@/lib/roadmap";
+import { useSession } from "@/lib/session";
 import { Toolbar } from "@/shell/AppShell";
+import type { Me } from "@/types/api";
 import { containerStateText, HostBadge, hostStatusText, StateDot } from "@/ui/feedback";
 
 type Attention = { key: string; icon: LucideIcon; tone: "red" | "orange" | "gray"; title: string; detail: string; to: string };
@@ -222,10 +224,15 @@ function StatTile({ icon: Icon, tone, value, of, label, caption, captionTestId }
   );
 }
 
+/** The central stack's version from `/me`, verbatim (`dev` included), or "—" when none came (`L2-M4-W19` D8). */
+const centralVersionText = (me: Me | null): string => me?.centralVersion ?? "—";
+
 export function OverviewPage(): React.JSX.Element {
   // A display timer for the relative times; it fetches nothing.
   useNow(5000);
   const { hosts } = useFleet();
+  // The session `AppShell` mounts already carries `/me`'s central version: no request (`L2-M4-W19` D6, D7).
+  const { me } = useSession();
 
   const online = hosts.filter((entry) => entry.host.status === "online").length;
   const counted = hosts.map(countable).filter((list): list is readonly Container[] => list !== null);
@@ -256,6 +263,9 @@ export function OverviewPage(): React.JSX.Element {
               </div>
               <p className="page__lede">{running === null ? `${hosts.length} hosts` : `${hosts.length} hosts · ${running} containers running`}</p>
             </div>
+            <p className="t-secondary t-footnote" data-testid="overview-central">
+              Central <span data-testid="overview-central-version">{centralVersionText(me)}</span>
+            </p>
           </div>
 
           <div className="grid grid--tiles">

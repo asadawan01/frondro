@@ -799,6 +799,9 @@ func run(ctx context.Context, args []string, getenv func(string) string, stderr 
 		HostStatus: hostStatus, AgentRecords: liveness,
 		// GET /api/v1/users/count reads the startup user records (spec L2-M4-W17 D4, D5).
 		Users: store,
+		// GET /api/v1/me reports this binary's stamped build version as centralVersion (spec
+		// L2-M4-W19 D1, D3).
+		CentralVersion: version,
 		// The subscribe proxy's two collaborators: the demand manager built above — this is the
 		// HTTP caller it was waiting for — and the shared secret Centrifugo attaches to every
 		// hook call (spec MVP-M3-B10 D6, D7). Hosts above is also the proxy's membership check

@@ -234,7 +234,7 @@ func TestMeAndHostList(t *testing.T) {
 		body               string
 		calls              []authzCall
 	}{
-		{"me", "/api/v1/me", nil, nil, nil, http.StatusOK, `{"version":1,"user":{"username":"admin","role":"admin"}}`, nil},
+		{"me", "/api/v1/me", nil, nil, nil, http.StatusOK, `{"version":1,"user":{"username":"admin","role":"admin"},"centralVersion":"dev"}`, nil},
 		{"all_hosts", "/api/v1/hosts", nil, nil, nil, http.StatusOK, `{"version":1,"hosts":[` + host01JSON + `,` + host02JSON + `]}`, both},
 		{"deny_host_02", "/api/v1/hosts", map[string]bool{"host_02": true}, nil, nil, http.StatusOK, `{"version":1,"hosts":[` + host01JSON + `]}`, both},
 		{"deny_both", "/api/v1/hosts", map[string]bool{"host_01": true, "host_02": true}, nil, nil, http.StatusOK, `{"version":1,"hosts":[]}`, both},
@@ -266,6 +266,28 @@ func TestMeAndHostList(t *testing.T) {
 	for _, path := range []string{"/api/v1/hosts", "/api/v1/hosts/host_01", "/api/v1/hosts/host_01/containers"} {
 		if res, body := rf.get(d, path); res.StatusCode != http.StatusInternalServerError || strings.TrimSpace(body) != internalJSON {
 			t.Errorf("nil Hosts, %s: %d %s, want 500 internal_error", path, res.StatusCode, body)
+		}
+	}
+	if calls := rf.agent.take(); len(calls) != 0 {
+		t.Errorf("agent calls %v, want none", calls)
+	}
+}
+
+// W19-T1 — /me carries Deps.CentralVersion verbatim, and dev when the binary passed none, with no
+// agent call (spec L2-M4-W19 AC1, AC2; D1–D4).
+func TestMeCentralVersion(t *testing.T) {
+	rf := newResourceFixture(t)
+	for _, r := range []struct{ in, want string }{
+		{"v0.1.0-49-g626e1bf-dirty", "v0.1.0-49-g626e1bf-dirty"},
+		{"", "dev"},
+		{"dev", "dev"},
+	} {
+		d := rf.deps
+		d.CentralVersion = r.in
+		res, body := rf.get(d, "/api/v1/me")
+		want := `{"version":1,"user":{"username":"admin","role":"admin"},"centralVersion":"` + r.want + `"}`
+		if res.StatusCode != http.StatusOK || strings.TrimSpace(body) != want {
+			t.Errorf("CentralVersion %q: %d %s, want 200 %s", r.in, res.StatusCode, body, want)
 		}
 	}
 	if calls := rf.agent.take(); len(calls) != 0 {

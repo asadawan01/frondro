@@ -129,8 +129,10 @@ export type ContainersResponse = { version: number; containers: Container[] };
 /**
  * `GET /api/v1/me` (`resources.go` `me`). `role` is one of `admin`, `operator`, `viewer` for a
  * store-backed user (`L1-M7-B20`), but typed as a plain optional string: `meFromResponse` narrows it.
+ * `centralVersion` is the backend's build version, a stamped string or `dev` (`L2-M4-W19` D1, D2);
+ * `meFromResponse` keeps it only as a non-empty string.
  */
-export type MeResponse = { version: number; user: { username: string; role?: string } };
+export type MeResponse = { version: number; user: { username: string; role?: string }; centralVersion?: string };
 
 /**
  * One line of a log tail (`api/logstail.go:72-78`, from `TailEntry`, `control.proto:143-148`). It

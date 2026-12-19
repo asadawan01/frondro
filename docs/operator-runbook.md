@@ -1185,7 +1185,9 @@ sets `SRE_AGENT_ADDR=sre-agent:50051`. Unset, every `/api/sre/…` route answers
 ## 12. Versions
 
 `make up` and `make agent-bundle` stamp every image they build with one version string. The agent
-reports it in its heartbeat, and the Overview shows it for each host. The string takes one of these forms:
+reports it in its heartbeat, and the Overview shows it for each host. The central stack reports its own
+version as `centralVersion` in the response to `GET /api/v1/me`, and the Overview shows it once, as
+"Central" in the page header, so it reads beside each host's agent version. The string takes one of these forms:
 
 | Version | Meaning |
 |---|---|

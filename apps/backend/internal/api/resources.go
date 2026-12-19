@@ -55,7 +55,13 @@ type resources struct {
 	status     HostStatusSource        // L1-M2-B06: nil -> both host routes 500 (D13)
 	records    AgentRecords            // L1-M2-B06: nil -> both host routes 500 (D13)
 	users      persistence.UserCounter // L2-M4-W17: nil -> GET /api/v1/users/count 500 (D4)
+	// centralVersion is the binary's build version, never "" (spec L2-M4-W19 D3).
+	centralVersion string
 }
+
+// unstampedVersion is the build version of a binary built without -X main.version (spec L2-M4-W19
+// D3; D-371).
+const unstampedVersion = "dev"
 
 // hostView is one host on both host routes. L1-M2-B06 adds the six status fields, additively and
 // after description, through the struct the host_status envelope embeds, so REST and the
@@ -86,8 +92,9 @@ type hostDetailView struct {
 // Envelopes carry version at the top level only; items are versioned by them (D5).
 type (
 	meBody struct {
-		Version int    `json:"version"`
-		User    meUser `json:"user"`
+		Version        int    `json:"version"`
+		User           meUser `json:"user"`
+		CentralVersion string `json:"centralVersion"` // spec L2-M4-W19 D1, D2: additive, after user
 	}
 	// meUser is /me's user; the login reply keeps loginUser, without the role (spec L1-M7-B20 D5).
 	meUser struct {
@@ -130,14 +137,16 @@ func (h *resources) statusFields(hostID string) centrifugo.HostStatusFields {
 	return centrifugo.HostStatusFieldsOf(st, rec, seen)
 }
 
-// me returns the session user and its role, as the store holds it (D8; spec L1-M7-B20 D1, D5).
+// me returns the session user and its role, as the store holds it (D8; spec L1-M7-B20 D1, D5),
+// and the central stack's build version, verbatim, for every role (spec L2-M4-W19 D1, D4, D5).
 func (h *resources) me(w http.ResponseWriter, r *http.Request) {
 	user, ok := auth.UserFromContext(r.Context())
 	if !ok {
 		writeError(w, http.StatusUnauthorized, codeUnauthenticated)
 		return
 	}
-	writeJSON(w, http.StatusOK, meBody{Version: ResponseVersion, User: meUser{Username: user.Username, Role: user.Role}})
+	writeJSON(w, http.StatusOK, meBody{Version: ResponseVersion,
+		User: meUser{Username: user.Username, Role: user.Role}, CentralVersion: h.centralVersion})
 }
 
 // sreAgentUsername is the SRE agent's service identity (L2 scope §3.4.10; operator runbook §11),

@@ -57,6 +57,9 @@ type Deps struct {
 	// Users counts the user records for GET /api/v1/users/count (spec L2-M4-W17 D4, D5): main
 	// passes the startup store. nil → that route 500.
 	Users persistence.UserCounter
+	// CentralVersion is the binary's build version, which GET /api/v1/me returns as centralVersion
+	// (spec L2-M4-W19 D1, D3). "" → "dev".
+	CentralVersion string
 	// Demand and CentrifugoProxySecret serve POST /centrifugo/subscribe and
 	// POST /centrifugo/sub_refresh: a nil manager answers 503 and an empty secret 401, both at
 	// request time (spec MVP-M3-B10 D6, D7; MVP-M3-B11 §6.1).

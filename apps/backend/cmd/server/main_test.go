@@ -309,7 +309,7 @@ func loginThroughBinary(t *testing.T, base string, logs *syncBuffer) string {
 		body   string
 	}{
 		{"/api/v1/hosts", http.StatusOK, `{"version":1,"hosts":[{"hostId":"host_01","name":"Local","description":"","status":"unknown","reasons":[],"lastSeenAt":null,"agentId":null,"agentVersion":null,"clockOffsetMs":null}]}`},
-		{"/api/v1/me", http.StatusOK, `{"version":1,"user":{"username":"admin","role":"viewer"}}`},
+		{"/api/v1/me", http.StatusOK, `{"version":1,"user":{"username":"admin","role":"viewer"},"centralVersion":"dev"}`},
 		{"/api/v1/hosts/host_01/containers", http.StatusServiceUnavailable, `{"version":1,"error":"host_unavailable","hostId":"host_01","hostStatus":"degraded"}`},
 		{"/api/v1/hosts/host.01/containers", http.StatusBadRequest, `{"version":1,"error":"invalid_host_id"}`},
 	} {
