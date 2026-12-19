@@ -29,4 +29,24 @@ describe("meFromResponse", () => {
     }
     expect(meFromResponse(null)).toBeNull();
   });
+
+  // W19-M1 (AC3; D6) — the central version survives only as a non-empty string; otherwise the key is absent.
+  it("W19-M1 — keeps centralVersion only as a non-empty string", () => {
+    const rows: { value: unknown; want: string | undefined }[] = [
+      { value: "v0.1.0-49-g626e1bf", want: "v0.1.0-49-g626e1bf" },
+      { value: "dev", want: "dev" },
+      { value: undefined, want: undefined },
+      { value: null, want: undefined },
+      { value: 7, want: undefined },
+      { value: "", want: undefined },
+    ];
+    for (const row of rows) {
+      const body: Record<string, unknown> = { version: 1, user: { username: "root", role: "operator" } };
+      if (row.value !== undefined) body.centralVersion = row.value;
+      const me = meFromResponse(body);
+      const base = { username: "root", displayName: "root", email: "", role: "operator" };
+      expect(me, String(row.value)).toEqual(row.want === undefined ? base : { ...base, centralVersion: row.want });
+      expect(me !== null && "centralVersion" in me, String(row.value)).toBe(row.want !== undefined);
+    }
+  });
 });

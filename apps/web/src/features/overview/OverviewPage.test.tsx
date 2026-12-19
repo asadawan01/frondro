@@ -10,6 +10,7 @@ import { hostStatusData, makeHost } from "@/lib/fleet/fixtures";
 import { FleetProvider } from "@/lib/fleet/FleetProvider";
 import { SessionProvider } from "@/lib/session";
 import { Sidebar } from "@/shell/Sidebar";
+import type { Me } from "@/types/api";
 import type { DockerAction } from "@/types/envelopes";
 
 import { OverviewPage } from "./OverviewPage";
@@ -63,14 +64,16 @@ function stubFetch(): { calls: Call[]; count: (url: string) => number; answer: (
   };
 }
 
+const SIGNED_IN: Me = { username: "admin", displayName: "admin", email: "", role: "viewer" };
+
 type Mounted = ReturnType<typeof render> & { client: () => FakeCentrifuge; fetches: ReturnType<typeof stubFetch> };
 
 /** The Overview inside the provider `AppShell` mounts; `sidebar` mounts the Sidebar beside it on the same provider. */
-function mount(hosts: Host[], opts: { sidebar?: boolean } = {}): Mounted {
+function mount(hosts: Host[], opts: { sidebar?: boolean; me?: Me | null } = {}): Mounted {
   const fetches = stubFetch();
   const factory = fakeClientFactory();
   const rendered = render(
-    <SessionProvider initialMe={{ username: "admin", displayName: "admin", email: "", role: "viewer" }}>
+    <SessionProvider initialMe={opts.me === undefined ? SIGNED_IN : opts.me}>
       <FleetProvider hosts={hosts} centrifugoUrl={URL} createClient={factory.createClient}>
         {opts.sidebar === true && <Sidebar />}
         <OverviewPage />
@@ -291,5 +294,32 @@ describe("the fleet Overview", () => {
     expect(row?.querySelectorAll("svg").length ?? 0, "the tint icon and the chevron").toBeGreaterThanOrEqual(2);
     expect(rows(view)[0]).toMatchObject({ title: "Host host_01", detail: expect.stringMatching(/^Degraded · heartbeat late/) });
     expect(attentionTile()).toEqual({ value: "1", caption: "Hosts and containers listed below" });
+  });
+
+  // W19-O1 (AC1, AC3; D1, D7, D9) — the central version from the session's /me, once, in the page
+  // header and in no card; each card's agent version reads as before; the page fetches no /me.
+  it("W19-O1 — the header shows the central version once; each card's agent version is unchanged; no extra request", async () => {
+    const view = mount([makeHost(id(1), { agentVersion: "v0.1.0-49-g626e1bf" }), makeHost(id(2), { agentVersion: null })], { me: { ...SIGNED_IN, centralVersion: "v0.1.0-49-g626e1bf" } });
+    await joinWith(view, id(1), inventory("running"));
+    const versions = view.getAllByTestId("overview-central-version");
+    expect(versions.map((el) => el.textContent)).toEqual(["v0.1.0-49-g626e1bf"]);
+    expect(text(view, "overview-central")).toBe("Central v0.1.0-49-g626e1bf");
+    expect(view.getByTestId("overview-central").closest('[data-testid="overview-host-card"]'), "not inside a card").toBeNull();
+    expect([facts(view, id(1)).agent, facts(view, id(2)).agent]).toEqual(["v0.1.0-49-g626e1bf", "—"]);
+    expect(view.container.querySelector(".page__lede")?.textContent).toBe("2 hosts · 1 containers running");
+    expect(view.fetches.calls.filter((c) => c.url.includes("/me")), "no /me fetch").toEqual([]);
+  });
+
+  // W19-O2 (AC3; D8) — `dev` shows verbatim; a Me without the key, or no session user, shows "—".
+  it("W19-O2 — dev shows as dev; a missing central version shows —", () => {
+    for (const [name, me, want] of [
+      ["dev", { ...SIGNED_IN, centralVersion: "dev" }, "dev"],
+      ["no key", SIGNED_IN, "—"],
+      ["no session user", null, "—"],
+    ] as const) {
+      const view = mount([makeHost(id(1))], { me });
+      expect(text(view, "overview-central-version"), name).toBe(want);
+      view.unmount();
+    }
   });
 });

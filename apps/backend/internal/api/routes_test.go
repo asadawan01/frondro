@@ -231,8 +231,8 @@ func TestAdminScopeRealPolicy(t *testing.T) {
 		{viewer, http.MethodGet, "/api/v1/admin/standin", http.StatusForbidden, forbidden},
 		{viewer, http.MethodPatch, "/api/v1/admin/standin/tok_01", http.StatusForbidden, forbidden},
 		{nil, http.MethodGet, "/api/v1/admin/standin", http.StatusUnauthorized, `{"version":1,"error":"unauthenticated"}`},
-		{viewer, http.MethodGet, "/api/v1/me", http.StatusOK, `{"version":1,"user":{"username":"viewer","role":"viewer"}}`},
-		{admin, http.MethodGet, "/api/v1/me", http.StatusOK, `{"version":1,"user":{"username":"admin","role":"admin"}}`},
+		{viewer, http.MethodGet, "/api/v1/me", http.StatusOK, `{"version":1,"user":{"username":"viewer","role":"viewer"},"centralVersion":"dev"}`},
+		{admin, http.MethodGet, "/api/v1/me", http.StatusOK, `{"version":1,"user":{"username":"admin","role":"admin"},"centralVersion":"dev"}`},
 	} {
 		if res, body := serve(h, r.method, r.path, "", "", r.cookie); res.StatusCode != r.status || strings.TrimSpace(body) != r.body {
 			t.Errorf("%s %s: %d %s, want %d %s", r.method, r.path, res.StatusCode, body, r.status, r.body)

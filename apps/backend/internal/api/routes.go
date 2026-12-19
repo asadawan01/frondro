@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"fmt"
 	"io"
 	"log/slog"
@@ -52,7 +53,8 @@ func protectedRoutes(d Deps) []apiRoute {
 		log = slog.New(slog.NewJSONHandler(io.Discard, nil))
 	}
 	h := &resources{log: log, hosts: d.Hosts, requests: d.Requests, authorizer: d.Authorizer,
-		status: d.HostStatus, records: d.AgentRecords, users: d.Users}
+		status: d.HostStatus, records: d.AgentRecords, users: d.Users,
+		centralVersion: cmp.Or(d.CentralVersion, unstampedVersion)} // spec L2-M4-W19 D3
 	rt := &realtimeHandlers{log: log, tokens: d.RealtimeTokens}
 	mt := &mcpTokenHandlers{log: log, tokens: d.MCPTokens, enabled: d.MCPEnabled}
 	hh := &historyHandlers{log: log, hosts: d.Hosts, history: d.History}

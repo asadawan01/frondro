@@ -77,6 +77,8 @@ export type Me = {
   displayName: string;
   email: string;
   role: Role;
+  /** The central stack's build version from `/me`; absent when the backend sent none (`L2-M4-W19` D6). */
+  centralVersion?: string;
 };
 
 // ---- beyond MVP ----
