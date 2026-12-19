@@ -11,6 +11,10 @@
  *
  * It also lists the archive's removed containers (`L1-M9-W20` D1): `RemovedContainers` reads them
  * client-side, so the route still waits on nothing new (D-120). `fetchArchived` is its test seam.
+ *
+ * "About this host" shows the live agent version to every role, with the admin-only version badge
+ * beside it (`L2-M4-W20` D10). The badge reads the session, so this surface needs a `SessionProvider`
+ * (D11), as the app shell always gives it.
  */
 
 import { Cpu, Server, SquareActivity } from "lucide-react";
@@ -20,7 +24,7 @@ import type { Host } from "@/lib/api/types";
 import { useFleetHost } from "@/lib/fleet/FleetProvider";
 import { Roadmap } from "@/lib/roadmap";
 import { Toolbar } from "@/shell/AppShell";
-import { HostStatusNotice } from "@/ui/feedback";
+import { AgentVersionBadge, HostStatusNotice } from "@/ui/feedback";
 
 import { RemovedContainers, type FetchArchived } from "./RemovedContainers";
 
@@ -79,6 +83,11 @@ export function HostSummary({ host, fetchArchived }: { host: Host; fetchArchived
               <dd className="mono">{host.hostId}</dd>
               <dt>Description</dt>
               <dd>{host.description}</dd>
+              <dt>Agent</dt>
+              <dd>
+                <span data-testid="host-agent-version">{live.agentVersion ?? "—"}</span>
+                <AgentVersionBadge agentVersion={live.agentVersion} />
+              </dd>
             </dl>
           </div>
 

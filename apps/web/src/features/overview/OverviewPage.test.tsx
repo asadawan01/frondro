@@ -322,4 +322,34 @@ describe("the fleet Overview", () => {
       view.unmount();
     }
   });
+
+  // W20-O1 (AC1, AC3; D2, D5, D6, D9; invariant 3) — an admin's badge beside each card's agent version:
+  // none when equal, one differs text for older and newer alike, unknown for dev or nothing. The
+  // version text is unchanged, and the page fetches no /me.
+  it("W20-O1 — an admin sees none, differs naming central, or unknown beside each card's agent version; no extra request", () => {
+    const central = "v0.1.0-49-g626e1bf";
+    const agents = [central, "v0.1.0", "v0.2.0", "dev", null];
+    const view = mount(
+      agents.map((agentVersion, i) => makeHost(id(i + 1), { agentVersion })),
+      { me: { ...SIGNED_IN, role: "admin", centralVersion: central } },
+    );
+    const badges = agents.map((_, i) => within(card(view, id(i + 1))).queryByTestId("agent-version-badge"));
+    expect(badges.map((b) => b?.getAttribute("data-state") ?? null)).toEqual([null, "differs", "differs", "unknown", "unknown"]);
+    expect(badges.map((b) => b?.textContent ?? null)).toEqual([null, `Differs from central (${central})`, `Differs from central (${central})`, "Version unknown", "Version unknown"]);
+    badges.forEach((b, i) => {
+      if (b === null) return;
+      expect([b.querySelector("svg") !== null, b.closest("dd")?.contains(within(card(view, id(i + 1))).getByTestId("card-agent-version"))], id(i + 1)).toEqual([true, true]);
+    });
+    expect(agents.map((_, i) => facts(view, id(i + 1)).agent)).toEqual([central, "v0.1.0", "v0.2.0", "dev", "—"]);
+    expect(view.fetches.calls.filter((c) => c.url.includes("/me")), "no /me fetch").toEqual([]);
+  });
+
+  // W20-O2 (AC1, AC3; D7, D12) — the badge is an admin presentation; other roles see the text as before.
+  it("W20-O2 — a viewer and an operator see the version exactly as before and no badge", () => {
+    for (const role of ["viewer", "operator"] as const) {
+      const view = mount([makeHost(id(1), { agentVersion: "v0.1.0" }), makeHost(id(2), { agentVersion: "dev" })], { me: { ...SIGNED_IN, role, centralVersion: "v0.1.0-49-g626e1bf" } });
+      expect([view.queryAllByTestId("agent-version-badge"), facts(view, id(1)).agent, facts(view, id(2)).agent], role).toEqual([[], "v0.1.0", "dev"]);
+      view.unmount();
+    }
+  });
 });

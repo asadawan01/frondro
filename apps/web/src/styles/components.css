@@ -415,6 +415,17 @@
   background: var(--purple-wash);
   color: var(--purple-text);
 }
+/* `L2-M4-W20` D8: layout only. The version badge names a string up to 64 B, so it wraps inside its tint. */
+.badge--version {
+  margin-left: var(--s-2);
+  max-width: 100%;
+  height: auto;
+  min-height: 20px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+  vertical-align: middle;
+}
 
 .dot {
   display: inline-block;

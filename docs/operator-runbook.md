@@ -1187,7 +1187,12 @@ sets `SRE_AGENT_ADDR=sre-agent:50051`. Unset, every `/api/sre/…` route answers
 `make up` and `make agent-bundle` stamp every image they build with one version string. The agent
 reports it in its heartbeat, and the Overview shows it for each host. The central stack reports its own
 version as `centralVersion` in the response to `GET /api/v1/me`, and the Overview shows it once, as
-"Central" in the page header, so it reads beside each host's agent version. The string takes one of these forms:
+"Central" in the page header, so it reads beside each host's agent version. The host page shows the
+agent's version too, under "About this host". For an administrator, a badge beside each agent's version
+compares it with the central version as an exact string: no badge when they match, "Differs from
+central (…)" when they do not, whichever is newer, and "Version unknown" when the agent reports `dev`
+or nothing. A central stack that reports `dev` has nothing to compare against, so it shows no "Differs"
+badge. The string takes one of these forms:
 
 | Version | Meaning |
 |---|---|

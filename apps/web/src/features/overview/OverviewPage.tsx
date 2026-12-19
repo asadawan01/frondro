@@ -37,7 +37,7 @@ import { Roadmap } from "@/lib/roadmap";
 import { useSession } from "@/lib/session";
 import { Toolbar } from "@/shell/AppShell";
 import type { Me } from "@/types/api";
-import { containerStateText, HostBadge, hostStatusText, StateDot } from "@/ui/feedback";
+import { AgentVersionBadge, containerStateText, HostBadge, hostStatusText, StateDot } from "@/ui/feedback";
 
 type Attention = { key: string; icon: LucideIcon; tone: "red" | "orange" | "gray"; title: string; detail: string; to: string };
 type Tally = Record<ContainerState, number>;
@@ -185,7 +185,11 @@ function HostCard({ entry }: { entry: FleetHost }): React.JSX.Element {
         </div>
         <div>
           <dt>Agent</dt>
-          <dd data-testid="card-agent-version">{host.agentVersion ?? "—"}</dd>
+          {/* `L2-M4-W20` D9: the test id stays on the version text alone; the badge is admin-only. */}
+          <dd>
+            <span data-testid="card-agent-version">{host.agentVersion ?? "—"}</span>
+            <AgentVersionBadge agentVersion={host.agentVersion} />
+          </dd>
         </div>
         <div>
           <dt>Last seen</dt>
