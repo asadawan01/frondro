@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -95,6 +96,47 @@ func TestCIWorkflowContract(t *testing.T) {
 			if private.MatchString(l) {
 				t.Errorf("ci.yml:%d names a private path: %q", i+1, l)
 			}
+		}
+	})
+	// L2-M4-I05 T5 (AC5, D10): the go job checks out every tag and proves the version rule before make build.
+	t.Run("version_from_tags", func(t *testing.T) {
+		start, end := -1, len(lines)
+		for i, l := range lines {
+			if start < 0 && l == "  go:" {
+				start = i
+			} else if start >= 0 && i > start && regexp.MustCompile(`^  \S`).MatchString(l) {
+				end = i
+				break
+			}
+		}
+		if start < 0 {
+			t.Fatal("ci.yml has no `go:` job — this parser has gone vacuous")
+		}
+		job := lines[start:end]
+		checkout, fetchAll, version, build := -1, false, -1, -1
+		for i, l := range job {
+			s := strings.TrimSpace(l)
+			switch {
+			case strings.Contains(s, "uses: actions/checkout@"):
+				checkout = i
+			case checkout >= 0 && !fetchAll && regexp.MustCompile(`^fetch-depth:\s*0(\s|$)`).MatchString(s):
+				fetchAll = i > checkout && !slices.ContainsFunc(job[checkout+1:i], func(b string) bool {
+					return strings.HasPrefix(strings.TrimSpace(b), "- ")
+				})
+			case strings.Contains(s, "make --no-print-directory version") && version < 0:
+				version = i
+			case s == "- run: make build":
+				build = i
+			}
+		}
+		if !fetchAll {
+			t.Error("the go job's checkout lacks `fetch-depth: 0`: a shallow clone has no tags to describe")
+		}
+		if version < 0 || build < 0 || version > build {
+			t.Errorf("the go job must run `make --no-print-directory version` before `make build` (version step at %d, build at %d)", version, build)
+		}
+		if !strings.Contains(strings.Join(job, "\n"), `case "$v" in v*) ;;`) {
+			t.Error("the go job's version step no longer fails unless the version starts with v")
 		}
 	})
 }

@@ -1,5 +1,5 @@
 # Agent image (MVP-M1-A01). The build context is the repository root, where the one Go module lives:
-#   docker build -f apps/agent/Dockerfile .
+#   docker build -f apps/agent/Dockerfile [--build-arg AGENT_VERSION=<v>] .
 # Minimal and shell-less (ARCHITECTURE.md §36). No EXPOSE and no HEALTHCHECK: the agent has no
 # inbound port, and its liveness is its NATS heartbeat (MVP_SCOPE.md §3.7, §6.1).
 
@@ -17,3 +17,6 @@ RUN CGO_ENABLED=0 GOTOOLCHAIN=local go build -trimpath -ldflags "-s -w -X main.v
 FROM gcr.io/distroless/static-debian13:nonroot@sha256:e2e927ec666bae08560abb3c55d0659eceabb657f56b6782ab500a9fc7f555e3
 COPY --from=build /out/agent /agent
 ENTRYPOINT ["/agent"]
+# One version per build (spec L2-M4-I05 D6): the same build arg the ldflags above embed; dev outside the Makefile.
+ARG AGENT_VERSION=dev
+LABEL org.opencontainers.image.version="${AGENT_VERSION}"

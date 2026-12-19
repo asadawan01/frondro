@@ -61,6 +61,12 @@
 #                         probe the running logstore; tests set it; L1-M8-I12 D10), optionally followed
 #                         by the metric stores' "<floor_bytes> <budget_bytes> <raw_kib> <rollup_kib>"
 #                         (L2-M1-I01 D12; with 4 fields the metrics line is skipped)
+#   STACK_VERSION         the version every image `make up` and `make agent-bundle` build is stamped with (build args
+#                         AGENT_VERSION, BACKEND_VERSION, WEB_VERSION, SRE_AGENT_VERSION and the image label
+#                         org.opencontainers.image.version); empty (default) = `git describe --tags --match 'v*' --dirty
+#                         --always`, else dev with a warning; refused unless [0-9A-Za-z][0-9A-Za-z._+-]*, at most 64
+#                         bytes (L2-M4-I05 D1-D4). Tests set it, so no test runs git (D11)
+#   VERSION_GIT           how git is resolved for STACK_VERSION only (tests: a missing binary drives the dev fallback)
 
 # SHELL is set explicitly so recipes behave identically on a Windows dev host and on
 # Linux (MVP_DESIGN.md §6.7). `-o pipefail` is deliberately absent: Linux /bin/sh is often
@@ -110,8 +116,18 @@ DRILLS_ARGS ?=
 HOST ?=
 BUNDLE_ARGS ?=
 DISK_CHECK_INPUT ?=
+STACK_VERSION ?=
+VERSION_GIT ?= git
 
-.PHONY: build test test-integration test-exclusive lint fmt up down logs disk-check pki agent-bundle drills proto proto-check gates web-deps python-deps python-env-check python-lint python-typecheck python-test sre-config-valid
+# L2-M4-I05 D1-D4: resolve the one version of this run into $$ver; a failed describe is dev (warned), a malformed one exits 2.
+# Shell-time, once per recipe run, so no other target ever runs git (D2); `$@` names the running target.
+RESOLVE_STACK_VERSION = ver='$(subst ','\'',$(STACK_VERSION))'; \
+	if [ -z "$$ver" ]; then ver="$$({ $(VERSION_GIT) describe --tags --match 'v*' --dirty --always 2>/dev/null || true; } | tr -d '\r')"; fi; \
+	if [ -z "$$ver" ]; then ver=dev; echo "make $@: git describe gave no version (no git, or not a git clone); images report dev" >&2; fi; \
+	case "$$ver" in -*|*[!0-9A-Za-z._+-]*) echo "make $@: version \"$$ver\" is not a usable image version (letters, digits, . _ + -, at most 64 bytes, not starting with -)" >&2; exit 2;; esac; \
+	if [ $${\#ver} -gt 64 ]; then echo "make $@: version \"$$ver\" is longer than 64 bytes" >&2; exit 2; fi
+
+.PHONY: build test test-integration test-exclusive lint fmt up down logs disk-check pki agent-bundle version drills proto proto-check gates web-deps python-deps python-env-check python-lint python-typecheck python-test sre-config-valid
 
 ## build — compile every Go package in the module
 build:
@@ -230,9 +246,11 @@ fmt:
 ## METRICSTORE_MIN_FREE_DISK_BYTES (D6).
 ## Admin password (L2-M4-X08): the hostctl add that creates the registry gives user admin a generated password, writes it to <state>/admin_password (0600, git-ignored) and stores only its bcrypt hash in the registry; its "admin password created" line recreates the stack (BOOTSTRAP_CHANGED).
 ## Placeholder secrets (L2-M4-I04): `hostctl init` refuses, before anything is written, while PUBLISH_ADDR is not loopback and any of SESSION_SIGNING_KEY or the three CENTRIFUGO_* secrets still holds its dev-only- placeholder, so no container starts.
+## Version (L2-M4-I05): up resolves STACK_VERSION first (a malformed value stops it before hostctl init) and passes it to the final build, so every image it builds carries it.
 up:
-	@echo "==> go run ./scripts/hostctl init -env-file $(STACK_ENV_FILE) -streams $(STREAMS_DIR)"
-	@init="$$(go run ./scripts/hostctl init -env-file "$(STACK_ENV_FILE)" -streams "$(STREAMS_DIR)")"; rc=$$?; printf '%s\n' "$$init"; \
+	@$(RESOLVE_STACK_VERSION); \
+	echo "==> go run ./scripts/hostctl init -env-file $(STACK_ENV_FILE) -streams $(STREAMS_DIR)"; \
+	init="$$(go run ./scripts/hostctl init -env-file "$(STACK_ENV_FILE)" -streams "$(STREAMS_DIR)")"; rc=$$?; printf '%s\n' "$$init"; \
 	if [ $$rc -ne 0 ]; then echo "make up: hostctl init failed" >&2; exit 1; fi; \
 	disk="$$(printf '%s\n' "$$init" | sed -n 's/^hostctl init: logstore disk limit -//p' | tr -d '\r')"; \
 	if [ -z "$$disk" ]; then echo "make up: hostctl init printed no logstore disk limit" >&2; exit 1; fi; \
@@ -272,8 +290,8 @@ up:
 		printf '%s\n' "==> COMPOSE_PROFILES='*' docker compose -f $(STACK_COMPOSE_FILE) --env-file $(STACK_ENV_FILE) rm -sf sre-agent (not in the selected profiles)"; \
 		HOSTCTL_STATE_DIR="$$state" LOGSTORE_DISK_FLAG="$$dflag" LOGSTORE_DISK_VALUE="$$dvalue" METRICSTORE_MIN_FREE_DISK_BYTES="$$floor" COMPOSE_PROFILES='*' $(DOCKER) compose -f "$(STACK_COMPOSE_FILE)" --env-file "$(STACK_ENV_FILE)" rm -sf sre-agent; \
 	fi; \
-	printf '%s\n' "==> docker compose -f $(STACK_COMPOSE_FILE) --env-file $(STACK_ENV_FILE) up -d --build --wait --wait-timeout 120 $$recreate"; \
-	HOSTCTL_STATE_DIR="$$state" LOGSTORE_DISK_FLAG="$$dflag" LOGSTORE_DISK_VALUE="$$dvalue" METRICSTORE_MIN_FREE_DISK_BYTES="$$floor" $(DOCKER) compose -f "$(STACK_COMPOSE_FILE)" --env-file "$(STACK_ENV_FILE)" up -d --build --wait --wait-timeout 120 $$recreate; \
+	printf '%s\n' "==> STACK_VERSION=$$ver docker compose -f $(STACK_COMPOSE_FILE) --env-file $(STACK_ENV_FILE) up -d --build --wait --wait-timeout 120 $$recreate"; \
+	STACK_VERSION="$$ver" HOSTCTL_STATE_DIR="$$state" LOGSTORE_DISK_FLAG="$$dflag" LOGSTORE_DISK_VALUE="$$dvalue" METRICSTORE_MIN_FREE_DISK_BYTES="$$floor" $(DOCKER) compose -f "$(STACK_COMPOSE_FILE)" --env-file "$(STACK_ENV_FILE)" up -d --build --wait --wait-timeout 120 $$recreate; \
 	"$(MAKE)" --no-print-directory disk-check STACK_COMPOSE_FILE="$(STACK_COMPOSE_FILE)" STACK_ENV_FILE="$(STACK_ENV_FILE)"
 
 down:
@@ -365,19 +383,27 @@ pki:
 ## agent-bundle — HOST=<host_id> [BUNDLE_ARGS="-server tls://h:4222 -docker-gid N"]: hostctl bundle writes <state>/bundles/<id>/, then the agent image is rebuilt and saved into it as agent-image.tar (L1-M3-I10)
 ## A hostctl refusal stops it before any build. The image is rebuilt, as `make up --build` does, so a bundle never
 ## ships a stale agent (spec D16); it holds the dev engine's platform only, which the last line prints (D19).
+## Version (L2-M4-I05): agent-bundle resolves STACK_VERSION before hostctl bundle (a malformed value stops it there) and
+## passes it to `build agent`, so the saved image carries the string `make up` stamps.
 agent-bundle:
 	@if [ -z "$(HOST)" ]; then echo "make agent-bundle: set HOST=<host_id>, a host hostctl add registered (e.g. make agent-bundle HOST=host_03)" >&2; exit 2; fi
-	@echo "==> go run ./scripts/hostctl bundle -env-file $(STACK_ENV_FILE) $(BUNDLE_ARGS) $(HOST)"
-	@out="$$(go run ./scripts/hostctl bundle -env-file "$(STACK_ENV_FILE)" $(BUNDLE_ARGS) "$(HOST)")"; rc=$$?; printf '%s\n' "$$out"; \
+	@$(RESOLVE_STACK_VERSION); \
+	echo "==> go run ./scripts/hostctl bundle -env-file $(STACK_ENV_FILE) $(BUNDLE_ARGS) $(HOST)"; \
+	out="$$(go run ./scripts/hostctl bundle -env-file "$(STACK_ENV_FILE)" $(BUNDLE_ARGS) "$(HOST)")"; rc=$$?; printf '%s\n' "$$out"; \
 	if [ $$rc -ne 0 ]; then echo "make agent-bundle: hostctl bundle failed" >&2; exit 1; fi; \
 	dir="$$(printf '%s\n' "$$out" | sed -n 's/^hostctl bundle: bundle directory //p' | tr '\\' '/')"; \
 	if [ -z "$$dir" ]; then echo "make agent-bundle: hostctl bundle printed no bundle directory" >&2; exit 1; fi; \
-	echo "==> docker compose -f $(STACK_COMPOSE_FILE) --env-file $(STACK_ENV_FILE) build agent"; \
-	$(DOCKER) compose -f "$(STACK_COMPOSE_FILE)" --env-file "$(STACK_ENV_FILE)" build agent; \
+	echo "==> STACK_VERSION=$$ver docker compose -f $(STACK_COMPOSE_FILE) --env-file $(STACK_ENV_FILE) build agent"; \
+	STACK_VERSION="$$ver" $(DOCKER) compose -f "$(STACK_COMPOSE_FILE)" --env-file "$(STACK_ENV_FILE)" build agent; \
 	printf '%s\n' "==> docker save -o $$dir/agent-image.tar docker-observability-agent"; \
 	$(DOCKER) save -o "$$dir/agent-image.tar" docker-observability-agent; \
 	platform="$$($(DOCKER) image inspect -f '{{.Os}}/{{.Architecture}}' docker-observability-agent | tr -d '\r')"; \
 	printf '%s\n' "make agent-bundle: $$dir holds host $(HOST)'s bundle; agent-image.tar is $$platform only (multi-architecture images are L3); copy the directory to the host (README.md)"
+
+## version — print the version `make up` and `make agent-bundle` stamp into every image they build: STACK_VERSION if set,
+## else git describe --tags --match 'v*' --dirty --always, else dev (L2-M4-I05 D1, D17); exits 2 on a malformed value
+version:
+	@$(RESOLVE_STACK_VERSION); printf '%s\n' "$$ver"
 
 ## drills — make up (rebuild from HEAD, provision streams), then the scripted failure-injection suite (MVP-M5-X08; docs/mvp/drill-suite.md); ~35 min, disruptive; drills.mjs exits 0 all PASS · 1 any non-PASS · 2 rig blocked, which make reports as `Error <n>` (make itself exits 2 on any non-zero)
 drills: up

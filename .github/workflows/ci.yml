@@ -39,12 +39,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0 # all history and tags, so make version describes this commit from its release tag
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ env.GO_VERSION }}
           cache-dependency-path: go.sum
       - name: Install make if the runner image lacks it
         run: command -v make >/dev/null || { sudo apt-get update && sudo apt-get install -y --no-install-recommends make; }
+      - name: Version every image of this commit would carry
+        run: |
+          v="$(make --no-print-directory version)"
+          echo "version: $v"
+          case "$v" in v*) ;; *) echo "no v* tag reachable from this commit (fetch-depth or tags missing)" >&2; exit 1;; esac
       - name: Install the pinned Docker Compose
         run: |
           mkdir -p "$HOME/.docker/cli-plugins"
