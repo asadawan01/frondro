@@ -1,33 +1,73 @@
 <p align="center"><img src="apps/web/app/icon.svg" width="96" alt="frondro logo"></p>
 
-# frondro
+<h1 align="center">frondro</h1>
 
-Live Docker logs, stats and lifecycle events from every host you run, in the browser, with searchable history.
+<p align="center">
+  <b>Every container on every host. Live, and long after it's gone.</b><br>
+  Live Docker logs, stats and lifecycle events from every host you run, in the browser, with searchable history.
+</p>
+
+<p align="center">
+  <a href="https://frondro.dev">Website</a> ·
+  <a href="#quickstart">Quickstart</a> ·
+  <a href="#how-it-works">How it works</a> ·
+  <a href="docs/security.md">Security model</a> ·
+  <a href="https://github.com/asadawan01/frondro/releases">Releases</a>
+</p>
+
+<p align="center">
+  Read-only · No inbound ports on remote hosts · No telemetry · Free, MIT licensed
+</p>
+
+https://github.com/user-attachments/assets/abca22e1-6bd9-4458-8656-d31fe9ba14b5
+
+<sub>Live logs and stats, streaming from a container on edge-01.</sub>
 
 > **Not hardened for internet exposure.** Keep frondro on loopback (the default) or on a private network you trust,
 > and replace its four placeholder secrets before anyone else can reach it. See [Security](#security).
 
-A small read-only agent on each host is the only process that talks to Docker. It publishes over NATS with TLS, and
-a central backend fans the data out to browsers through Centrifugo and keeps the history in VictoriaLogs and
-VictoriaMetrics.
+## Why not just `docker logs`?
+
+| Task | `docker logs` + SSH | frondro |
+|---|---|---|
+| Many hosts | One terminal per host | Every host in one sidebar |
+| Live stats | `docker stats`, right now only | Live, plus 30 days at full detail |
+| After a container is removed | Its logs are gone | Logs and metrics kept, read-only |
+| Search | `grep`, one container at a time | All hosts and containers at once |
+| Metrics → logs | Match timestamps by hand | Click a chart point, land on the line |
+| Access needed | Shell on every host | A read-only agent; no inbound ports |
+| AI assistance | Paste logs into a chat | Read-only tools, with cited answers |
 
 ## Features
 
 - **Live logs, stats and events.** Open a container and its log view shows the last lines, then live output as it
-  arrives. The stats strip and the status badges update live.
-- **Log history.** Every container's lines are archived on the central host. Scroll back to the first line, search
-  across containers and hosts at `/history`, and open removed containers read-only
+  arrives. Filter by text, stream or level; pause with Space, jump to the latest line with End. The stats strip and
+  the status badges update live.
+- **Log history back to the first line.** Every container's lines are archived on the central host. Scroll up past
+  the live view, across container recreations, to the first line. Removed containers open read-only
   ([`docs/operator-runbook.md`](docs/operator-runbook.md) §9).
+- **One search across every host** at `/history`, with a volume chart split by stdout and stderr.
 - **Metrics history.** CPU, memory and network for every sampled container: full detail for 30 days, one point a
-  minute for 100 years ([`docs/operator-runbook.md`](docs/operator-runbook.md) §10).
+  minute for 100 years. Click a point on a chart to open the logs at that moment
+  ([`docs/operator-runbook.md`](docs/operator-runbook.md) §10).
 - **Multiple hosts.** Each host runs only an agent, which dials out to the central host
   ([Multiple hosts](#multiple-hosts)).
-- **A read-only MCP endpoint**, off by default, so an MCP client such as Claude Code can read logs, stats and history
-  ([`docs/mcp.md`](docs/mcp.md)).
-- **An optional SRE assistant**: a chat that investigates through the same read-only tools
-  ([`docs/sre-agent.md`](docs/sre-agent.md)). It is off by default and uses an OpenAI API key by default. Signing in
-  with a ChatGPT plan instead is opt-in and for one person only: chats are refused while more than one frondro user
-  exists.
+
+## AI, on your terms
+
+Both are off by default, and both use the same eleven read-only tools. They can read your logs; they can't touch
+your hosts.
+
+- **Your own AI client (MCP).** A read-only MCP endpoint lets Claude Code, VS Code, Codex or Kilo Code read logs,
+  stats and history through a token you create ([`docs/mcp.md`](docs/mcp.md)).
+- **The SRE assistant.** Press Investigate on a container: a chat investigates through the same tools and cites the
+  log lines and chart ranges behind every claim ([`docs/sre-agent.md`](docs/sre-agent.md)). It uses an OpenAI API
+  key by default. Signing in with a ChatGPT plan instead is opt-in and for one person only: chats are refused while
+  more than one frondro user exists.
+
+https://github.com/user-attachments/assets/84b7d273-a3cb-43f9-93ed-da16a777b3d3
+
+<sub>The SRE assistant, open over the live logs; its answer cites the evidence.</sub>
 
 > Not affiliated with or endorsed by OpenAI. ChatGPT is a trademark of OpenAI.
 
@@ -43,6 +83,10 @@ VictoriaMetrics.
 - **The ChatGPT plan for more than one person.** It is refused while more than one frondro user exists.
 - **Per-user conversations.** The SRE assistant reads what any signed-in user can, and every user sees every
   conversation.
+
+<details>
+<summary><b>The known limits frondro's first release shipped with, and where each stands now</b></summary>
+<br>
 
 frondro's first release shipped with these known limits. The list is kept word for word, and each line says where
 it stands now:
@@ -61,7 +105,38 @@ it stands now:
   budget.
 - Load-validated JetStream retention sizing. **Now:** still not validated; the stream limits are placeholders.
 
+</details>
+
 [`docs/security.md`](docs/security.md) says what each one means in practice, and what *is* enforced.
+
+## How it works
+
+One central host runs frondro. Every other host runs only a small read-only agent that connects out to it.
+
+```mermaid
+flowchart LR
+  subgraph remote["Remote hosts: no inbound ports"]
+    a1["Docker + frondro agent"]
+    a2["Docker + frondro agent"]
+  end
+  subgraph central["Central host"]
+    nats["NATS, TLS"] --> backend["Backend"]
+    backend --> cf["Centrifugo, live fan-out"]
+    backend --> vl["VictoriaLogs, log history"]
+    backend --> vm["VictoriaMetrics, metrics history"]
+    web["Dashboard"]
+  end
+  a1 -- "outbound TLS" --> nats
+  a2 -- "outbound TLS" --> nats
+  browser["Your browser"] --> web
+  cf --> browser
+```
+
+The agent is the only process that touches Docker, and it only reads. Live data travels over NATS (JetStream for logs
+and events, Core NATS for requests and stats) to the backend, which publishes it to browsers through Centrifugo; the
+history goes to VictoriaLogs and VictoriaMetrics on the central host. [`docs/overview.md`](docs/overview.md) has the
+service table, the full diagram and the data paths. The message contract is in [`docs/protocol.md`](docs/protocol.md),
+and every NATS subject and who may use it is in [`docs/nats-subjects.md`](docs/nats-subjects.md).
 
 ## Quickstart
 
@@ -166,14 +241,6 @@ network you trust.
 
 [`docs/security.md`](docs/security.md) lists what is enforced, with the code and tests behind each control, and what
 is not.
-
-## Architecture
-
-The agent is the only process that touches Docker, and it only reads. Live data travels over NATS (JetStream for logs
-and events, Core NATS for requests and stats) to the backend, which publishes it to browsers through Centrifugo; the
-history goes to VictoriaLogs and VictoriaMetrics on the central host. [`docs/overview.md`](docs/overview.md) has the
-service table, the diagram and the data paths. The message contract is in [`docs/protocol.md`](docs/protocol.md), and
-every NATS subject and who may use it is in [`docs/nats-subjects.md`](docs/nats-subjects.md).
 
 ## Development
 
