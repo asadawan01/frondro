@@ -19,7 +19,7 @@
   Read-only · No inbound ports on remote hosts · No telemetry · Free, MIT licensed
 </p>
 
-https://github.com/user-attachments/assets/abca22e1-6bd9-4458-8656-d31fe9ba14b5
+https://github.com/user-attachments/assets/84b7d273-a3cb-43f9-93ed-da16a777b3d3
 
 <sub>Live logs and stats, streaming from a container on edge-01.</sub>
 
@@ -65,7 +65,7 @@ your hosts.
   key by default. Signing in with a ChatGPT plan instead is opt-in and for one person only: chats are refused while
   more than one frondro user exists.
 
-https://github.com/user-attachments/assets/84b7d273-a3cb-43f9-93ed-da16a777b3d3
+https://github.com/user-attachments/assets/abca22e1-6bd9-4458-8656-d31fe9ba14b5
 
 <sub>The SRE assistant, open over the live logs; its answer cites the evidence.</sub>
 
