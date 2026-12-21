@@ -428,4 +428,64 @@ describe("HistoryChart (L2-M2-W01, 🔶8)", () => {
     for (const host of [none.container, empty.container]) expect(host.querySelectorAll("defs, [data-band], [data-marker]")).toHaveLength(0);
     expect(empty.container.innerHTML).toBe(none.container.innerHTML);
   });
+
+  // W22-T1 (AC3; `L2-M4-W22` D5, D7, D10) — redeploy boundaries and the chain's stop draw on the
+  // chart's own x mapping inside the domain only, each with visible text on the roomier side and a
+  // `<title>`, never interactive: a click on a boundary still picks the point under it.
+  it("W22-T1 — HistoryChart draws labelled boundaries and the stop, clipped and non-interactive", () => {
+    const f = historyFixture({ stepMs: MIN, n: 40 });
+    const series = [{ label: "CPU", color: "red", values: f.values }];
+    const onPick = vi.fn();
+    const overlay = {
+      bands: [],
+      markers: [],
+      boundaries: [
+        { key: "old", at: f.d0 + 10.4 * MIN, label: "Earlier container old (aaaaaaaaaaaa)" },
+        { key: "mid", at: f.d0 + 30.4 * MIN, label: "Earlier container mid (bbbbbbbbbbbb)" },
+        { key: "out", at: f.d1 + 5 * MIN, label: "outside" },
+      ],
+      stop: { at: f.d0 + 5 * MIN, label: "History stops here", title: "History stops here · more" },
+    };
+    const { container } = render(<HistoryChart label="cpu" series={series} times={f.times} stepMs={f.stepMs} format={fmt} overlay={overlay} onPick={onPick} />);
+    const drawn = [...container.querySelectorAll("g[data-boundary]")].map((g) => {
+      const text = g.querySelector("text[data-boundary-label]");
+      return [g.getAttribute("data-boundary"), Number(g.querySelector("line")?.getAttribute("x1")), text?.textContent, text?.getAttribute("text-anchor"), g.querySelector("title")?.textContent, g.getAttribute("pointer-events")];
+    });
+    expect(drawn.map(([key, x, ...rest]) => [key, Math.round(Number(x) * 2) / 2, ...rest])).toEqual([
+      ["old", Math.round(xOf(f, f.d0 + 10.4 * MIN) * 2) / 2, "Earlier container old (aaaaaaaaaaaa)", "start", "Earlier container old (aaaaaaaaaaaa)", "none"],
+      ["mid", Math.round(xOf(f, f.d0 + 30.4 * MIN) * 2) / 2, "Earlier container mid (bbbbbbbbbbbb)", "end", "Earlier container mid (bbbbbbbbbbbb)", "none"],
+    ]);
+    const stop = container.querySelector("g[data-stop]");
+    expect([stop?.querySelector("text[data-stop-label]")?.textContent, stop?.querySelector("title")?.textContent, stop?.getAttribute("pointer-events")]).toEqual(["History stops here", "History stops here · more", "none"]);
+    expect(Number(stop?.querySelector("line")?.getAttribute("x1"))).toBeCloseTo(xOf(f, f.d0 + 5 * MIN), 1);
+    const svg = svgOf(container);
+    const x = xOf(f, f.d0 + 10.4 * MIN);
+    fireEvent.mouseMove(svg, { clientX: x });
+    fireEvent.mouseDown(svg, { clientX: x, button: 0 });
+    fireEvent.mouseUp(svg, { clientX: x });
+    expect(onPick.mock.calls).toEqual([[f.times[9]]]);
+
+    const none = render(<HistoryChart label="cpu" series={series} times={f.times} stepMs={f.stepMs} format={fmt} />);
+    expect(none.container.querySelectorAll("[data-boundary], [data-stop]")).toHaveLength(0);
+  });
+
+  // W22-T2 (AC3; `L2-M4-W22` D6) — a point's label adds one line under the tooltip's time; a null
+  // entry or no prop adds none.
+  it("W22-T2 — HistoryChart's tooltip shows the hovered point's label, and nothing for null or no prop", () => {
+    const f = historyFixture({ stepMs: MIN, n: 40 });
+    const series = [{ label: "CPU", color: "red", values: f.values }];
+    const pointLabels = f.times.map((_, i) => (i < 10 ? "Earlier container old (aaaaaaaaaaaa)" : null));
+    const rows: { why: string; labels?: (string | null)[]; at: number; tip: string | null }[] = [
+      { why: "a labelled point", labels: pointLabels, at: 4, tip: "Earlier container old (aaaaaaaaaaaa)" },
+      { why: "a null entry", labels: pointLabels, at: 20, tip: null },
+      { why: "no prop", at: 4, tip: null },
+    ];
+    for (const row of rows) {
+      const { container, unmount } = render(<HistoryChart label="cpu" series={series} times={f.times} stepMs={f.stepMs} format={fmt} pointLabels={row.labels} />);
+      fireEvent.mouseMove(svgOf(container), { clientX: xOf(f, f.times[row.at] ?? 0) });
+      expect(container.querySelector(".chart__tip"), row.why).not.toBeNull();
+      expect(container.querySelector("[data-tip-label]")?.textContent ?? null, row.why).toBe(row.tip);
+      unmount();
+    }
+  });
 });

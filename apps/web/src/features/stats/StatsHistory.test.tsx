@@ -222,6 +222,81 @@ describe("StatsHistoryPanel", () => {
     expect([failed?.firstChild?.textContent, failed?.querySelector("button")?.textContent, cards(down.container).length]).toEqual(["The metrics history can't be read right now.", "Try Again", 0]);
     down.unmount();
   });
+
+  // W22-H1 (AC1, AC3; W22 D2, D5–D8, D10) — Done-when core: a two-container `24 h` answer, read once,
+  // draws on each chart a labelled divider at the redeploy and the stop at the chain's start; the
+  // tooltip names the earlier container before the divider only; the header carries the stop's
+  // full line; a click before the divider picks that point's window start. No chain → none of it.
+  it("W22-H1 — a two-container chain draws dividers, tooltip names and the stop, and a click before the divider picks", async () => {
+    const stepMs = 300_000;
+    const f = statsHistoryFixture({ end: NOW, stepMs, n: 288 });
+    const t = (i: number): number => f.times[i] ?? Number.NaN;
+    const created = t(100) + MIN;
+    const start = t(20) + 1;
+    const OLD = "894dcb33909f".padEnd(64, "0");
+    const chained: StatsHistory = {
+      ...f,
+      chain: {
+        members: [
+          { containerId: CONTAINER, name: "gostream", from: created, to: null },
+          { containerId: OLD, name: "gostream", from: start, to: created },
+        ],
+        startReason: "container-start",
+        candidates: [],
+      },
+    };
+    const [d0, d1] = [t(0) - stepMs, t(287)];
+    const xOf = (ms: number): number => 58 + (400 * (ms - d0)) / (d1 - d0);
+
+    const { container: host, h, onPick, unmount } = panel(preset("24h"));
+    expect(h.calls.map((c) => c.query)).toEqual([{ from: iso(NOW - D) }]);
+    await settle(h, ok(chained));
+    for (const svg of host.querySelectorAll("svg[role=img]")) {
+      const boundaries = [...svg.querySelectorAll("g[data-boundary]")];
+      expect(boundaries.map((g) => [g.getAttribute("data-boundary"), Math.abs(Number(g.querySelector("line")?.getAttribute("x1")) - xOf(created)) < 0.5, g.querySelector("text")?.textContent]), svg.getAttribute("aria-label") ?? "").toEqual([[OLD, true, "Earlier container gostream (894dcb33909f)"]]);
+      expect(svg.querySelector("g[data-stop] text")?.textContent).toBe("Start of this service's history");
+    }
+    expect(host.querySelector('[data-testid="stats-chain-start"]')?.textContent).toBe(`${historyTipTime(start, stepMs)} · Start of this service's history`);
+    const svg = cpuSvg(host);
+    fireEvent.mouseMove(svg, { clientX: xOf(t(200)) });
+    expect(host.querySelector("[data-tip-label]"), "a point after the divider").toBeNull();
+    fireEvent.mouseMove(svg, { clientX: xOf(t(50)) });
+    expect(host.querySelector("[data-tip-label]")?.textContent, "a point before it").toBe("Earlier container gostream (894dcb33909f)");
+    fireEvent.mouseDown(svg, { clientX: xOf(t(50)), button: 0 });
+    fireEvent.mouseUp(svg, { clientX: xOf(t(50)) });
+    expect(onPick.mock.calls).toEqual([[iso(t(50) - stepMs)]]);
+    expect(h.calls, "one read").toHaveLength(1);
+    unmount();
+
+    const plain = panel(preset("24h"));
+    await settle(plain.h, ok(f));
+    expect(plain.container.querySelectorAll('[data-boundary], [data-stop], [data-testid="stats-chain-start"]'), "no chain").toHaveLength(0);
+    plain.unmount();
+  });
+
+  // W22-H2 (AC5; W22 D12) — over more than two segments the caption names every failed span (merging
+  // contiguous ones) and the segment note shows when any summary piece was read, dated by the last.
+  it("W22-H2 — the caption and segment note over more than two segments", async () => {
+    const stepMs = 3 * H;
+    const f = statsHistoryFixture({ end: NOW, stepMs, n: 240 });
+    const t = (i: number): number => f.times[i] ?? Number.NaN;
+    const first = t(0) - stepMs;
+    const seg = (tier: "rollup" | "raw", from: number, to: number, status: "ok" | "unavailable" = "ok"): StatsHistory["segments"][number] => ({ from, to, stepSeconds: stepMs / 1000, tier, status });
+    const tip = (ms: number): string => historyTipTime(ms, stepMs);
+    const note = `Points before ${tip(t(120))} come from long-term summaries; zooming in there may show less detail.`;
+    const rows: { why: string; segments: StatsHistory["segments"]; caption: string; note: string | null }[] = [
+      { why: "(a) one failed member piece", segments: [seg("rollup", first, t(50)), seg("rollup", t(50), t(80), "unavailable"), seg("rollup", t(80), t(120)), seg("raw", t(120), t(239))], caption: `Points from ${tip(t(50))} to ${tip(t(80))} couldn't be read right now, so they are missing.`, note },
+      { why: "(b) two failed spans", segments: [seg("rollup", first, t(50)), seg("rollup", t(50), t(80), "unavailable"), seg("rollup", t(80), t(120)), seg("raw", t(120), t(150)), seg("raw", t(150), t(239), "unavailable")], caption: `Points from ${tip(t(50))} to ${tip(t(80))} and from ${tip(t(150))} to ${tip(t(239))} couldn't be read right now, so they are missing.`, note },
+      { why: "(c) first rollup piece failed", segments: [seg("rollup", first, t(50), "unavailable"), seg("rollup", t(50), t(120)), seg("raw", t(120), t(239))], caption: `Points from ${tip(first)} to ${tip(t(50))} couldn't be read right now, so they are missing.`, note },
+      { why: "(d) contiguous failures merge", segments: [seg("rollup", first, t(50)), seg("rollup", t(50), t(120), "unavailable"), seg("raw", t(120), t(150), "unavailable"), seg("raw", t(150), t(239))], caption: `Points from ${tip(t(50))} to ${tip(t(150))} couldn't be read right now, so they are missing.`, note },
+    ];
+    for (const row of rows) {
+      const { container: host, h, unmount } = panel(preset("30d"));
+      await settle(h, ok({ ...f, segments: row.segments }));
+      expect([caption(host)?.textContent, host.querySelector('[data-testid="stats-segment-note"]')?.textContent ?? null], row.why).toEqual([row.caption, row.note]);
+      unmount();
+    }
+  });
 });
 
 describe("StatsRangeMenu and StatsRangeSheet", () => {

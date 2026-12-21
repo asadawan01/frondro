@@ -384,8 +384,18 @@ export type MetricsStatus = {
  */
 export type MetricsColumn = readonly (number | null)[];
 export type AvgMaxColumns = { avg: MetricsColumn; max: MetricsColumn };
-/** A tier's contiguous share `(from, to]`, rollup first; `seg[0].to === seg[1].from` (B05 D23). */
+/**
+ * A contiguous piece `(from, to]` of the range, in time order, rollup first; each piece's `to` is the
+ * next one's `from` (B05 D23). One or two per tier run, more when a chain member's tier failed: that
+ * member's share is its own `unavailable` piece (`L2-M4-B10` D7, D-217; `L2-M4-W22` D12).
+ */
 export type StatsHistorySegment = { from: number; to: number; stepSeconds: number; tier: "raw" | "rollup"; status: "ok" | "unavailable" };
+/** `L2-M4-B10` D6 / D-378: why a stats chain stops inside the range. Not `HistoryStartReason`: the log routes never send `chain-limit`. */
+export type StatsStartReason = "container-start" | "ambiguous-predecessor" | "chain-limit";
+/** One chain member (`api/statshistory.go:271-277`), newest first; `from` = its start, `to` = the next newer member's start, epoch ms floored; `null` = unknown / open (B10 D4). */
+export type StatsChainMember = { containerId: string; name: string; from: number | null; to: number | null };
+/** `L2-M4-W22` D3: present iff the body carried a valid, non-empty `containers`. `candidates` only with `ambiguous-predecessor`. */
+export type StatsChain = { members: readonly StatsChainMember[]; startReason: StatsStartReason | null; candidates: readonly ArchivedContainer[] };
 export type StatsHistory = {
   version: number;
   /** The covered interval `(times[0] − step, times[n−1]]` (B05 D23), epoch ms. */
@@ -400,4 +410,6 @@ export type StatsHistory = {
   networkRxBytesPerSecond: MetricsColumn;
   networkTxBytesPerSecond: MetricsColumn;
   onlineCpus: MetricsColumn;
+  /** `L2-M4-W22` D3: the redeploy chain the backend followed (`L2-M4-B10`); absent = one container. */
+  chain?: StatsChain;
 };

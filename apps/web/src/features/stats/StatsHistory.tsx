@@ -18,19 +18,27 @@
  * comes from the long-term summaries (D6). A drag zooms to a Custom range and a click hands the
  * point's window start to the page, which opens the Logs tab there (D-224; D2). Times read in the
  * viewer's zone (W01 D16); only the Custom sheet's inputs follow the UTC preference (D8).
+ *
+ * `L2-M4-W22` (🔶18): the backend follows a recreated container's chain by default, so the panel
+ * never sends `chain` (D2). `statsChain.ts` turns the body's chain into each chart's redeploy
+ * dividers, the tooltip's earlier-container names and the stop marker, whose full text is also a
+ * header line (D5–D8); a click before a divider opens the Logs tab there through the same `pick`.
+ * The status caption names every failed span and the segment note dates the last summary piece
+ * (D12). The marks take no colour from here: the chart chooses them (D10).
  */
 
 import { CalendarRange, ChevronDown, Clock, Cpu, MemoryStick } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { fetchStatsHistory, type StatsHistoryOutcome, type StatsHistoryQuery } from "@/lib/api/statsHistory";
 import type { MetricsColumn, StatsHistory } from "@/lib/api/types";
 import { formatBytes, formatRate } from "@/lib/format";
 import { prefs, useStore } from "@/lib/store";
-import { HistoryChart, Legend, historyTipTime } from "@/ui/charts";
+import { HistoryChart, Legend, historyTipTime, type HistoryStop } from "@/ui/charts";
 import { Menu, MenuItem, MenuSeparator, MenuTitle, Sheet } from "@/ui/overlay";
 
 import { MAX_INPUT, MIN_INPUT, parseClockInput, zoneOf } from "../logs/HistorySheets";
+import { chainView } from "./statsChain";
 import { customRange, HISTORY_PRESETS, historyQuery, LIVE_RANGES, rangeKey, rangeLabel, type HistoryRange, type StatsRange } from "./statsRange";
 
 /** D16: the read, as `fetchStatsHistory` (its `opts` are optional) or a test's fake. */
@@ -46,7 +54,12 @@ const NOTE_BEFORE = (date: string): string => `Points before ${date} come from l
 const NOTE_ALL = "Points in this range come from long-term summaries; zooming in may show less detail.";
 const LOADING = "Loading the recorded history…";
 const EMPTY = "Nothing was recorded for this container in this range.";
-const PARTIAL = (from: string, to: string): string => `Points from ${from} to ${to} couldn't be read right now, so they are missing.`;
+/** W22 D12: every failed span, in time order; one span reads exactly as before. */
+const PARTIAL = (spans: readonly (readonly [string, string])[]): string => {
+  const parts = spans.map(([from, to]) => `from ${from} to ${to}`);
+  const listed = parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1] ?? ""}` : (parts[0] ?? "");
+  return `Points ${listed} couldn't be read right now, so they are missing.`;
+};
 const NOT_RECORDED = " No metrics history is stored for this container. Its host may have metrics turned off, run an older agent, sample more containers than its limit, or not have recorded it yet.";
 const UNAVAILABLE = "The metrics history can't be read right now.";
 const BUSY = "The metrics history is busy. Try again in a moment.";
@@ -56,6 +69,8 @@ const HOST_GONE = "This host is no longer registered.";
 const DENIED = "You can't view this container's metrics history.";
 const RETRY = "Try Again";
 const ORDER_HINT = "From must be earlier than To";
+/** W22 D7: the header line of the chain's stop — its time, then the full stop text (`statsChain.ts`). */
+const CHAIN_STOP = (stop: HistoryStop, stepMs: number): string => `${tip(stop.at, stepMs)} · ${stop.title}`;
 
 /** D20: the live tab's network labels and colours, declared here so nothing is imported from it. */
 const NET = [
@@ -222,14 +237,26 @@ type Caption = { state: CaptionState; text: ReactNode; retry: boolean };
 const finite = (v: number | null | undefined): boolean => typeof v === "number" && Number.isFinite(v);
 const allMissing = (columns: MetricsColumn[]): boolean => columns.every((column) => !column.some(finite));
 
+/** W22 D12: the `unavailable` segments in time order, contiguous ones (`a.to === b.from`) merged. */
+function failedSpans(value: StatsHistory): [number, number][] {
+  const spans: [number, number][] = [];
+  for (const s of [...value.segments].sort((a, b) => a.from - b.from)) {
+    if (s.status !== "unavailable") continue;
+    const last = spans[spans.length - 1];
+    if (last !== undefined && last[1] === s.from) last[1] = s.to;
+    else spans.push([s.from, s.to]);
+  }
+  return spans;
+}
+
 /** D7: the one caption, first match wins; `null` for an ok range with data and no failed segment. */
 function captionFor(outcome: StatsHistoryOutcome | null): Caption | null {
   if (outcome === null) return { state: "loading", text: LOADING, retry: false };
   if (outcome.ok) {
     const value = outcome.value;
     const stepMs = value.stepSeconds * 1000;
-    const failed = value.segments.find((s) => s.status === "unavailable");
-    if (failed !== undefined) return { state: "partial", text: PARTIAL(tip(failed.from, stepMs), tip(failed.to, stepMs)), retry: false };
+    const spans = failedSpans(value);
+    if (spans.length > 0) return { state: "partial", text: PARTIAL(spans.map(([from, to]) => [tip(from, stepMs), tip(to, stepMs)] as const)), retry: false };
     const drawn = [value.cpuPercent.avg, value.cpuPercent.max, value.memoryBytes.avg, value.memoryBytes.max, value.networkRxBytesPerSecond, value.networkTxBytesPerSecond];
     return allMissing(drawn) ? { state: "empty", text: EMPTY, retry: false } : null;
   }
@@ -261,11 +288,15 @@ function captionFor(outcome: StatsHistoryOutcome | null): Caption | null {
   }
 }
 
-/** D6: what the long-term summaries cover on this chart, from its segments alone; no configured figure. */
+/**
+ * D6: what the long-term summaries cover on this chart, from its segments alone; no configured
+ * figure. W22 D12: shown when any summary piece was read; dated by the last one's end (the seam).
+ */
 function segmentNote(value: StatsHistory): string | null {
-  const rollup = value.segments.find((s) => s.tier === "rollup");
-  if (rollup === undefined || rollup.status !== "ok") return null;
-  return value.segments.some((s) => s.tier === "raw") ? NOTE_BEFORE(tip(rollup.to, value.stepSeconds * 1000)) : NOTE_ALL;
+  const rollup = value.segments.filter((s) => s.tier === "rollup");
+  const last = rollup[rollup.length - 1];
+  if (last === undefined || !rollup.some((s) => s.status === "ok")) return null;
+  return value.segments.some((s) => s.tier === "raw") ? NOTE_BEFORE(tip(last.to, value.stepSeconds * 1000)) : NOTE_ALL;
 }
 
 /** D4: the largest recorded limit in the range — a selection, never arithmetic — or `undefined`. */
@@ -311,6 +342,10 @@ export function StatsHistoryPanel({
   const limit = value === null ? undefined : largestLimit(value.memoryLimitBytes);
   const zoom = ({ from, to }: { from: number; to: number }): void => onRange(customRange(from, to));
   const pick = onPick === undefined ? undefined : (t: number): void => onPick(new Date(t - stepMs).toISOString());
+  // W22 D5–D8: the chain's marks; `null` → no overlay and no labels, so the charts draw as before.
+  const chain = useMemo(() => (value === null ? null : chainView(value)), [value]);
+  const overlay = chain === null ? undefined : { bands: [], markers: [], boundaries: chain.boundaries, stop: chain.stop ?? undefined };
+  const pointLabels = chain?.pointLabels;
 
   return (
     <div className="tabbody">
@@ -322,6 +357,11 @@ export function StatsHistoryPanel({
             {note !== null && (
               <p className="t-caption t-tertiary" data-testid="stats-segment-note">
                 {note}
+              </p>
+            )}
+            {chain?.stop && (
+              <p className="t-caption t-tertiary" data-testid="stats-chain-start">
+                {CHAIN_STOP(chain.stop, stepMs)}
               </p>
             )}
             {caption !== null && (
@@ -351,7 +391,7 @@ export function StatsHistoryPanel({
                 <span className="spacer" />
                 <span className="t-footnote t-secondary">100% is one core</span>
               </div>
-              <HistoryChart label="CPU percent" series={[{ label: "CPU", color: "var(--series-cpu)", values: value.cpuPercent.avg, max: value.cpuPercent.max }]} times={value.times} stepMs={stepMs} format={cpuText} onZoom={zoom} onPick={pick} />
+              <HistoryChart label="CPU percent" series={[{ label: "CPU", color: "var(--series-cpu)", values: value.cpuPercent.avg, max: value.cpuPercent.max }]} times={value.times} stepMs={stepMs} format={cpuText} onZoom={zoom} onPick={pick} overlay={overlay} pointLabels={pointLabels} />
             </div>
 
             <div className="card chartcard" style={{ marginTop: "var(--s-4)" }}>
@@ -362,7 +402,7 @@ export function StatsHistoryPanel({
                 <span className="spacer" />
                 <span className="t-footnote t-secondary">Limit {limit === undefined ? "—" : formatBytes(limit, 0)}</span>
               </div>
-              <HistoryChart label="Memory used" unit="bytes" headroom={2} series={[{ label: "Used", color: "var(--series-memory)", values: value.memoryBytes.avg, max: value.memoryBytes.max }]} times={value.times} stepMs={stepMs} format={(v) => formatBytes(v)} onZoom={zoom} onPick={pick} />
+              <HistoryChart label="Memory used" unit="bytes" headroom={2} series={[{ label: "Used", color: "var(--series-memory)", values: value.memoryBytes.avg, max: value.memoryBytes.max }]} times={value.times} stepMs={stepMs} format={(v) => formatBytes(v)} onZoom={zoom} onPick={pick} overlay={overlay} pointLabels={pointLabels} />
             </div>
 
             <div className="card chartcard" style={{ marginTop: "var(--s-4)" }}>
@@ -383,6 +423,8 @@ export function StatsHistoryPanel({
                 format={(v) => formatRate(v)}
                 onZoom={zoom}
                 onPick={pick}
+                overlay={overlay}
+                pointLabels={pointLabels}
               />
             </div>
           </>

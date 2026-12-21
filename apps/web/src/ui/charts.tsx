@@ -22,6 +22,11 @@
  * and dashed markers — drawn inside its own SVG on its own x mapping, clipped to the domain, never
  * interactive. Without one, or with empty arrays, the markup is exactly as before; the chart's own
  * nulls stay absence with no mark (D-223), and a missing-data band is only ever the caller's word.
+ *
+ * `L2-M4-W22` (D10, 🔶18): the overlay also takes redeploy `boundaries` (a dashed `--label-3` line
+ * with a visible label naming the earlier container) and a chain `stop` (a solid line with a short
+ * label and the full text as `<title>`), and the chart takes `pointLabels`, a line under the
+ * tooltip's time per point. All optional, plain data (D-317), non-interactive; absent = as before.
  */
 
 import { useId, useLayoutEffect, useRef, useState } from "react";
@@ -436,12 +441,18 @@ export type HistoryChartProps = {
   onPick?: (time: number) => void;
   /** `L2-M3-W07` D2: caller annotations; absent or empty draws nothing extra. */
   overlay?: HistoryOverlay;
+  /** `L2-M4-W22` D6: per point, aligned with `times`; a string adds a line under the tooltip's time. Absent = today. */
+  pointLabels?: readonly (string | null)[];
 };
 
 /** `L2-M3-W07` (D2): caller annotations over a history chart, epoch ms; drawn inside the SVG, never interactive. */
 export type HistoryBand = { from: number; to: number; kind: "looked" | "missing"; label: string };
 export type HistoryMarker = { key: string; at: number; label: string };
-export type HistoryOverlay = { bands: readonly HistoryBand[]; markers: readonly HistoryMarker[] };
+/** `L2-M4-W22` D5: a redeploy at `at`; `label` names the EARLIER container (drawn, and as `<title>`). */
+export type HistoryBoundary = { key: string; at: number; label: string };
+/** `L2-M4-W22` D7: where a chain stops; `label` drawn, `title` (the full text) as `<title>`. */
+export type HistoryStop = { at: number; label: string; title: string };
+export type HistoryOverlay = { bands: readonly HistoryBand[]; markers: readonly HistoryMarker[]; boundaries?: readonly HistoryBoundary[]; stop?: HistoryStop };
 
 /** D4: travel below this is a click, never a zoom. */
 const ZOOM_MIN_DRAG_PX = 8;
@@ -564,7 +575,7 @@ export function historyTipTime(t: number, stepMs: number): string {
  * outage mark. Hover resolves the nearest grid index by time, nulls included (D18). Given `onZoom`
  * or `onPick`, a press-and-release is a zoom (≥ 8 px) or a pick (D4; mouse events, D21).
  */
-export function HistoryChart({ series, times, stepMs, height = 180, format, unit = "number", max, headroom = 1.1, label, onZoom, onPick, overlay }: HistoryChartProps): React.JSX.Element {
+export function HistoryChart({ series, times, stepMs, height = 180, format, unit = "number", max, headroom = 1.1, label, onZoom, onPick, overlay, pointLabels }: HistoryChartProps): React.JSX.Element {
   // W07 D2: one hatch pattern id per chart instance, so several charts on a page never share one.
   const hatchId = `${useId()}hatch`;
   const [ref, width] = useWidth<HTMLDivElement>();
@@ -651,6 +662,13 @@ export function HistoryChart({ series, times, stepMs, height = 180, format, unit
   });
   const markers = (overlay?.markers ?? []).filter((marker) => marker.at >= d0 && marker.at <= d1);
   const hatched = bands.some(({ band }) => band.kind === "missing");
+  // W22 D10: redeploy boundaries and the chain's stop, inside the domain only, as the markers.
+  const inDomain = (at: number): boolean => at >= d0 && at <= d1;
+  const boundaries = (overlay?.boundaries ?? []).filter((b) => inDomain(b.at));
+  const stop = overlay?.stop !== undefined && inDomain(overlay.stop.at) ? overlay.stop : undefined;
+  /** A label on the side of `x` with more room. */
+  const labelAt = (x: number): { x: number; textAnchor: "start" | "end" } => (x - m.left >= m.left + innerW - x ? { x: x - 4, textAnchor: "end" } : { x: x + 4, textAnchor: "start" });
+  const tipLabel = hover === undefined ? undefined : pointLabels?.[hover];
 
   return (
     <div ref={ref} className="chart" style={{ height }}>
@@ -728,6 +746,27 @@ export function HistoryChart({ series, times, stepMs, height = 180, format, unit
               </g>
             );
           })}
+          {boundaries.map((boundary) => {
+            const x = xAtT(boundary.at);
+            return (
+              <g key={`boundary:${boundary.key}`} data-boundary={boundary.key} pointerEvents="none">
+                <line x1={x} x2={x} y1={m.top} y2={m.top + innerH} stroke="var(--label-3)" strokeWidth={1} strokeDasharray="4 3" />
+                <text data-boundary-label y={m.top + 10} {...labelAt(x)} fontSize={10} fill="var(--label-2)" stroke="var(--chart-surface)" strokeWidth={3} paintOrder="stroke">
+                  {boundary.label}
+                </text>
+                <title>{boundary.label}</title>
+              </g>
+            );
+          })}
+          {stop !== undefined && (
+            <g data-stop pointerEvents="none">
+              <line x1={xAtT(stop.at)} x2={xAtT(stop.at)} y1={m.top} y2={m.top + innerH} stroke="var(--label-3)" strokeWidth={1.5} />
+              <text data-stop-label y={m.top + 22} {...labelAt(xAtT(stop.at))} fontSize={10} fill="var(--label-2)" stroke="var(--chart-surface)" strokeWidth={3} paintOrder="stroke">
+                {stop.label}
+              </text>
+              <title>{stop.title}</title>
+            </g>
+          )}
           {hover === undefined &&
             series.map((s) => {
               let last = n - 1;
@@ -753,6 +792,11 @@ export function HistoryChart({ series, times, stepMs, height = 180, format, unit
           <div className="t-caption t-secondary" style={{ marginBottom: 3 }}>
             {historyTipTime(hoverTime, stepMs)}
           </div>
+          {typeof tipLabel === "string" && (
+            <div className="t-caption t-secondary chart__tip-label" data-tip-label>
+              {tipLabel}
+            </div>
+          )}
           {series.flatMap((s) =>
             tipRows(s).map(({ text, column, light }) => {
               const v = column[hover];

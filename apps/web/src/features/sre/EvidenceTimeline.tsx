@@ -20,6 +20,9 @@
  * overlay and lists are unchanged. The first chart spans the canvas and the rest follow under "Other
  * containers in this turn"; the series take v0's memory and CPU roles; the scope line names the first
  * chart's window in the viewer's clock, as every time in the chat.
+ *
+ * `L2-M4-W22` D1: each read sends `chain: false`, so a chart shows the evidence's own container only
+ * (its missing-data hatching included), never its earlier containers (D-311; owner review R1).
  */
 
 import { Box, Cpu, MemoryStick } from "lucide-react";
@@ -168,7 +171,7 @@ export function EvidenceTimeline({ turn, chat, context, fetchHistory }: { turn: 
   useEffect(() => {
     if (key === undefined || hostId === undefined || containerId === undefined || from === undefined || to === undefined) return;
     const controller = new AbortController();
-    void fetchHistory(hostId, containerId, { from: new Date(from).toISOString(), to: new Date(to).toISOString(), points: TIMELINE_POINTS }, controller.signal).then((outcome) => {
+    void fetchHistory(hostId, containerId, { from: new Date(from).toISOString(), to: new Date(to).toISOString(), points: TIMELINE_POINTS, chain: false }, controller.signal).then((outcome) => {
       if (controller.signal.aborted || (!outcome.ok && outcome.reason === "aborted")) return;
       setResults((before) => new Map(before).set(key, outcome));
     });

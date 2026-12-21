@@ -49,7 +49,8 @@ https://github.com/user-attachments/assets/84b7d273-a3cb-43f9-93ed-da16a777b3d3
 - **One search across every host** at `/history`, with a volume chart split by stdout and stderr.
 - **Metrics history.** CPU, memory and network for every sampled container: full detail for 30 days, one point a
   minute for 100 years. Click a point on a chart to open the logs at that moment
-  ([`docs/operator-runbook.md`](docs/operator-runbook.md) §10).
+  ([`docs/operator-runbook.md`](docs/operator-runbook.md) §10). A recreated container's charts continue across
+  its earlier containers, with a labelled line at each redeploy.
 - **Multiple hosts.** Each host runs only an agent, which dials out to the central host
   ([Multiple hosts](#multiple-hosts)).
 

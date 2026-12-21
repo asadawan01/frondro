@@ -1,7 +1,11 @@
 import { backendFetch, forwardedQuery, HISTORY_TIMEOUT_MS } from "@/lib/api/backend";
 
-/** `L2-M2-B05` §6.10: the keys the route reads; every other key — a raw `query=` included — is dropped (`L1-M9-W17` D13). */
-const STATS_HISTORY_KEYS = ["from", "to", "points"] as const;
+/**
+ * `L2-M2-B05` §6.10: the keys the route reads; every other key — a raw `query=` included — is dropped
+ * (`L1-M9-W17` D13). `chain` (`L2-M4-W22` D2) lets the evidence timeline read one container; the
+ * backend validates it (`400 invalid_chain`).
+ */
+const STATS_HISTORY_KEYS = ["from", "to", "points", "chain"] as const;
 
 /**
  * The stats-history relay (`L2-M2-W01` §6.1, 🔶8), the twentieth same-origin relay. `params` is a

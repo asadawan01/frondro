@@ -128,7 +128,8 @@ function asRecord(value: unknown): ArchivedContainer | null {
   return { id, name, image, composeProject, composeService, composeNumber, composeOneoff, createdAt, startedAt, firstArchivedAt, lastArchivedAt, removedAt };
 }
 
-function asRecords(values: unknown[]): ArchivedContainer[] {
+/** Every valid record, in order; a bad one is dropped. Also narrows the stats chain's `candidates` (`L2-M4-W22` D3). */
+export function asRecords(values: unknown[]): ArchivedContainer[] {
   const accepted: ArchivedContainer[] = [];
   for (const value of values) {
     const parsed = asRecord(value);

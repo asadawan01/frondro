@@ -310,6 +310,31 @@ describe("ContainerPage stats", () => {
     follow(m);
     expect([nav.search.toString(), jumps().length], "back on Logs, no second jump").toEqual(["statsRange=1h", 1]);
   });
+
+  // W22-P1 (AC1; `L2-M4-W22` D5, card Do 3–4) — on a chained `24 h` chart, a click on a point
+  // before the redeploy divider opens Logs at that point's window start through the existing jump,
+  // and the header still names the current container.
+  it("W22-P1 — a click before the divider opens Logs at that point's window start", async () => {
+    Object.defineProperty(HTMLElement.prototype, "clientWidth", { configurable: true, get: () => 470 });
+    const m = mount({ tab: "stats", statsRange: "24h" });
+    const stepMs = 300_000;
+    const f = statsHistoryFixture({ end: Date.parse("2026-10-18T00:00:00Z"), stepMs, n: 288 });
+    const t = (i: number): number => f.times[i] ?? Number.NaN;
+    const created = t(150) + 60_000;
+    const chain = { members: [{ containerId: CONTAINER, name: "web", from: created, to: null }, { containerId: "894dcb33909f".padEnd(64, "0"), name: "web", from: null, to: created }], startReason: null, candidates: [] };
+    await act(async () => {
+      m.h.resolve({ ok: true, value: { ...f, chain } });
+    });
+    const svg = m.host.querySelector('svg[aria-label="CPU percent"]') as Element;
+    expect(svg.querySelector("g[data-boundary] text")?.textContent).toBe("Earlier container web (894dcb33909f)");
+    const x = 58 + (400 * (t(40) - (t(0) - stepMs))) / (t(287) - (t(0) - stepMs));
+    fireEvent.mouseMove(svg, { clientX: x });
+    fireEvent.mouseDown(svg, { clientX: x, button: 0 });
+    fireEvent.mouseUp(svg, { clientX: x });
+    follow(m);
+    expect(m.pages.calls.at(-1)?.query.anchor).toEqual({ mode: "at", at: new Date(t(40) - stepMs).toISOString() });
+    expect(m.host.querySelector("h1")?.textContent).toContain("web");
+  });
 });
 
 describe("ContainerPage logs", () => {

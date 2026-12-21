@@ -173,6 +173,46 @@ describe("ArchivedContainerPage", () => {
     expect([nav.search.toString(), jumps().length], "back on Logs, no second jump").toEqual(["", 1]);
   });
 
+  // W22-P2 (AC1, AC3; `L2-M4-W22` D2, D9, Q3) — the default Lifetime read sends no `chain`, and its
+  // default view stays unchanged when the chain adds nothing on it (a predecessor owning no point; a
+  // chain of one starting at the Lifetime's from); a wider range follows the chain backwards.
+  it("W22-P2 — the Lifetime default is unchanged, and a wider range shows the predecessor's divider", async () => {
+    drawCharts();
+    const f = statsHistoryFixture({ end: Date.parse("2027-01-12T09:00:01Z"), stepMs: 600_000, n: 290 });
+    const created = Date.parse(RECORD.createdAt ?? "");
+    /** Inside the chart's first window `(times[0] − step, times[0]]`, so inside its domain: only D5's "owns a point" rule hides it. */
+    const firstWindow = (f.times[0] ?? 0) - 1;
+    const OLD = "894dcb33909f".padEnd(64, "0");
+    const marks = (host: HTMLElement): number => host.querySelectorAll('[data-boundary], [data-stop], [data-testid="stats-chain-start"]').length;
+    const views: { why: string; members: { containerId: string; name: string; from: number | null; to: number | null }[]; startReason: "container-start" | null }[] = [
+      { why: "a predecessor owning no point", members: [{ containerId: CONTAINER, name: "web-old", from: firstWindow, to: null }, { containerId: OLD, name: "web-older", from: null, to: firstWindow }], startReason: null },
+      { why: "a chain of one from the Lifetime's start", members: [{ containerId: CONTAINER, name: "web-old", from: created, to: null }], startReason: "container-start" },
+    ];
+    for (const view of views) {
+      const m = mount("stats");
+      expect(m.history.calls[0]?.query, view.why).toStrictEqual({ from: "2027-01-10T08:00:00.000Z", to: "2027-01-12T09:00:01.000Z" });
+      await act(async () => {
+        m.history.resolve({ ok: true, value: { ...f, chain: { members: view.members, startReason: view.startReason, candidates: [] } } });
+      });
+      expect([m.host.querySelectorAll(".chartcard").length, marks(m.host)], view.why).toEqual([3, 0]);
+      if (view.startReason !== null) {
+        m.unmount();
+        continue;
+      }
+      await act(async () => {
+        fireEvent.click(screen.getByTestId("stats-range"));
+      });
+      fireEvent.click([...document.querySelectorAll('[role="menu"] .menu__item')].find((i) => i.textContent === "30 d") ?? document.body);
+      follow(m.rerender);
+      const between = (f.times[100] ?? 0) + 60_000;
+      await act(async () => {
+        m.history.resolve({ ok: true, value: { ...f, chain: { members: [{ containerId: CONTAINER, name: "web-old", from: between, to: null }, { containerId: OLD, name: "web-older", from: null, to: between }], startReason: null, candidates: [] } } });
+      });
+      expect([m.history.calls.length, [...m.host.querySelectorAll('svg[aria-label="CPU percent"] g[data-boundary] text')].map((t) => t.textContent)], "30 d").toEqual([2, ["Earlier container web-older (894dcb33909f)"]]);
+      m.unmount();
+    }
+  });
+
   // W06-T3 (L2-M3-W06 AC2; D5) — the archive twin: a removed container's evidence link lands its
   // Logs at the instant, superseding the archive's first page; an invalid value leaves `?tab=` in charge.
   it("W06-T3 — ?logsAt= lands the archive page's Logs at that instant; an invalid value is ignored", () => {

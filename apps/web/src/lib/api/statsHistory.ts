@@ -12,7 +12,8 @@
 
 import { parseTimestampNanos } from "@/lib/timestamp";
 
-import { ErrorCode, type AvgMaxColumns, type MetricsColumn, type StatsHistory, type StatsHistorySegment } from "./types";
+import { asRecords } from "./logHistory";
+import { ErrorCode, type AvgMaxColumns, type MetricsColumn, type StatsChain, type StatsChainMember, type StatsHistory, type StatsHistorySegment, type StatsStartReason } from "./types";
 
 /** Invariant 5 (D5). One deadline over every attempt and the retry wait; above the relay's 35 s `HISTORY_TIMEOUT_MS`, so the relay answers first. Not an env key. */
 export const STATS_HISTORY_FETCH_DEADLINE_MS = 40_000;
@@ -20,7 +21,8 @@ export const STATS_HISTORY_FETCH_DEADLINE_MS = 40_000;
 /** D7 — B05 H1: `503 busy` is retried once and nothing else is; jittered by [0.5, 1.5). */
 export const STATS_HISTORY_BUSY_RETRY_DELAYS_MS: readonly number[] = [500];
 
-export type StatsHistoryQuery = { from: string; to?: string; points?: number };
+/** `chain` (`L2-M4-W22` D2) is sent only when given: the Stats tab never sends it (the backend follows the chain by default); the evidence timeline sends `false`. */
+export type StatsHistoryQuery = { from: string; to?: string; points?: number; chain?: boolean };
 
 export type StatsHistoryFailure =
   | "metrics_disabled"
@@ -79,6 +81,45 @@ function asSegment(value: unknown): StatsHistorySegment | null {
   return { from, to, stepSeconds, tier, status: status === "ok" ? "ok" : "unavailable" };
 }
 
+const STATS_START_REASONS: readonly string[] = ["container-start", "ambiguous-predecessor", "chain-limit"] satisfies readonly StatsStartReason[];
+
+/** `null` or a parseable instant (floored to ms); `undefined` when the value is neither. */
+function nullableInstantMs(value: unknown): number | null | undefined {
+  if (value === null) return null;
+  const ms = instantMs(value);
+  return ms === null ? undefined : ms;
+}
+
+function asChainMember(value: unknown): StatsChainMember | null {
+  if (!isRecord(value)) return null;
+  const { containerId, name } = value;
+  if (typeof containerId !== "string" || containerId === "" || typeof name !== "string") return null;
+  const from = nullableInstantMs(value.from);
+  const to = nullableInstantMs(value.to);
+  return from === undefined || to === undefined ? null : { containerId, name, from, to };
+}
+
+/**
+ * `L2-M4-W22` D3: the chain (`api/statshistory.go:265-296`), all or nothing — one bad member drops the
+ * whole chain (it would misplace every divider after it), never the body.
+ */
+function asChain(body: Record<string, unknown>): StatsChain | undefined {
+  const { containers, startReason, candidates } = body;
+  if (!Array.isArray(containers) || containers.length === 0) return undefined;
+  const members: StatsChainMember[] = [];
+  for (const value of containers as unknown[]) {
+    const member = asChainMember(value);
+    if (member === null) return undefined;
+    members.push(member);
+  }
+  const reason = typeof startReason === "string" && STATS_START_REASONS.includes(startReason) ? (startReason as StatsStartReason) : null;
+  return {
+    members,
+    startReason: reason,
+    candidates: reason === "ambiguous-predecessor" && Array.isArray(candidates) ? asRecords(candidates) : [],
+  };
+}
+
 /** D13/D14: narrow a 200 body (`api/statshistory.go:174-200`) to the epoch-ms model, or `null`. Total, never throws. */
 export function asStatsHistory(body: unknown): StatsHistory | null {
   if (!isRecord(body)) return null;
@@ -110,6 +151,7 @@ export function asStatsHistory(body: unknown): StatsHistory | null {
     const segment = asSegment(value);
     if (segment !== null) accepted.push(segment);
   }
+  const chain = asChain(body);
 
   return {
     version: typeof version === "number" ? version : 0,
@@ -124,6 +166,8 @@ export function asStatsHistory(body: unknown): StatsHistory | null {
     networkRxBytesPerSecond,
     networkTxBytesPerSecond,
     onlineCpus,
+    // A body without a chain has no `chain` key at all (W22 §6.1), so it equals the pre-W22 model strictly.
+    ...(chain === undefined ? {} : { chain }),
   };
 }
 
@@ -159,7 +203,7 @@ function failureFor(status: number, code: string | null): StatsHistoryFailure {
 }
 
 /**
- * One history read: `from`, then `to` and `points` only when given (D24). **Never rejects.** One
+ * One history read: `from`, then `to`, `points` and `chain` only when given (D24; `L2-M4-W22` D2). **Never rejects.** One
  * deadline covers every attempt and the busy wait (D5); only `503 busy` is retried (D7). The
  * caller's signal is checked before the deadline's: an abort is a `DOMException`, which is not an
  * `Error` in jsdom, so the cause is read off the signals.
@@ -175,6 +219,7 @@ export async function fetchStatsHistory(
   params.append("from", query.from);
   if (query.to !== undefined) params.append("to", query.to);
   if (query.points !== undefined) params.append("points", String(query.points));
+  if (query.chain !== undefined) params.append("chain", String(query.chain));
   const path = `${statsHistoryRelayPath(hostId, containerId)}?${params.toString()}`;
 
   const delays = opts.retryDelaysMs ?? STATS_HISTORY_BUSY_RETRY_DELAYS_MS;
