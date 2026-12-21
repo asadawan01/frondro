@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"sync"
 	"time"
 
@@ -93,7 +94,7 @@ type History struct {
 	Step                           time.Duration
 	Settled                        time.Time   // E = min(to, now − SettleLag), UTC: a point after it was not read and is null (B08 D1)
 	Times                          []time.Time // window ends, the step multiples in (from, to] (D23; B08 D2)
-	Segments                       []Segment   // 1 or 2; rollup first; contiguous
+	Segments                       []Segment   // 1 or 2 per tier run; more when a chain member's tier could not be read (spec L2-M4-B10 D7); rollup first; contiguous
 	CPUPercentAvg, CPUPercentMax   []Value     // percent of one CPU
 	MemoryBytesAvg, MemoryBytesMax []Value
 	MemoryLimitBytes               []Value
@@ -263,22 +264,60 @@ func plan(in planInput) rangePlan {
 	return p
 }
 
-// ---- Range
+// ---- Range and RangeChain
 
 // Range is one chart: one state read, then each tier's queries (D24). Errors: ErrInvalidRequest
 // (bounds, scope, caller; before any I/O), ErrStateUnavailable, ErrNotRecorded, ErrBusy, errors.Join
 // of every segment's error when all failed, or the context's own error. Points after the settled
 // edge E = min(to, now − SettleLag) are not read and are null; History.Settled reports E. A range
-// shorter than one step has zero points (B08 D1, D4, D6).
+// shorter than one step has zero points (B08 D1, D4, D6). It is RangeChain of one member (spec
+// L2-M4-B10 D2).
 func (r *Reader) Range(ctx context.Context, caller string, scope Scope, from, to time.Time, points int) (History, error) {
-	if err := validateRange(caller, scope, from, to, points); err != nil {
+	return r.RangeChain(ctx, caller, []Member{{Scope: scope}}, from, to, points)
+}
+
+// MaxMembers is the most chain members one RangeChain reads (spec L2-M4-B10 D5); equal to
+// history's maxChainMembers.
+const MaxMembers = 32
+
+// Member is one container of a chain read (spec L2-M4-B10 D3).
+type Member struct {
+	Scope Scope
+	// Since is the container's start (creation, else first archived): a newer member's Since bounds
+	// this one's points from above; the oldest member's Since is not used.
+	Since time.Time
+}
+
+// RangeChain is Range over a chain, newest member first (spec L2-M4-B10 D2–D9): one state read, one
+// now, one plan; grid point t belongs to the newest member whose Since is before t, the oldest
+// taking the rest; each member's owned, settled points are read by its own tier queries, every one
+// pinned to that member's Scope; members are read one after another, newest first, each member's
+// tier parts concurrently. A member with no record or no sample is not queried and its points are
+// null; none recorded is ErrNotRecorded. A failed member-tier read is its own Segment with Err; the
+// call fails only when every attempted read failed, or when a read was busy and no member other
+// than a busy one was read (so a chain of one is Range exactly).
+func (r *Reader) RangeChain(ctx context.Context, caller string, members []Member, from, to time.Time, points int) (History, error) {
+	if len(members) == 0 || len(members) > MaxMembers {
+		return History{}, invalid("chain members")
+	}
+	if err := validateRange(caller, members[0].Scope, from, to, points); err != nil {
 		return History{}, err
 	}
-	doc, rec, err := r.find(ctx, scope)
+	if err := validateMembers(members); err != nil {
+		return History{}, err
+	}
+	doc, err := r.state(ctx, members[0].Scope.HostID)
 	if err != nil {
 		return History{}, err
 	}
-	if rec == nil || rec.GetLastSeenUnixNano() == 0 {
+	recorded := make([]bool, len(members))
+	anyRecorded := false
+	for i, m := range members {
+		rec := record(doc, m.Scope.ContainerID)
+		recorded[i] = rec != nil && rec.GetLastSeenUnixNano() != 0
+		anyRecorded = anyRecorded || recorded[i]
+	}
+	if !anyRecorded {
 		return History{}, ErrNotRecorded
 	}
 	now := r.cfg.Now() // once: the tier rule and the settled edge read the same now (B08 D1)
@@ -294,69 +333,150 @@ func (r *Reader) Range(ctx context.Context, caller string, scope Scope, from, to
 	if e := edge.Unix(); e >= p.first { // Unix floors: edge is after the epoch
 		settled = int(min(int64(p.n), (e-p.first)/sec+1))
 	}
+	point := func(j int) time.Time { return time.Unix(p.first+int64(j)*sec, 0) }
+
+	// Owner ranges [lo_i, hi_i) over the grid (D3): contiguous, the oldest member leftmost.
+	lo, hi := make([]int, len(members)), make([]int, len(members))
+	for j := range p.n {
+		t := point(j).UnixNano()
+		i := 0
+		for i < len(members)-1 && t <= members[i].Since.UnixNano() {
+			i++
+		}
+		if hi[i] == 0 {
+			lo[i] = j
+		}
+		hi[i] = j + 1
+	}
 
 	type part struct {
 		tier    Tier
 		off, n  int
 		queries []columnQuery
-		cols    [numColumns][]Value
-		err     error
 	}
-	var parts []*part
+	var parts []part
 	if p.k > 0 {
-		parts = append(parts, &part{tier: Rollup, off: 0, n: p.k, queries: rollupQueries})
+		parts = append(parts, part{tier: Rollup, off: 0, n: p.k, queries: rollupQueries})
 	}
 	if p.k < p.n {
-		parts = append(parts, &part{tier: Raw, off: p.k, n: p.n - p.k, queries: rawQueries})
+		parts = append(parts, part{tier: Raw, off: p.k, n: p.n - p.k, queries: rawQueries})
 	}
-	var wg sync.WaitGroup
-	for _, pt := range parts {
-		pm := min(pt.n, max(0, settled-pt.off)) // the part's settled points: its query ends at the last ≤ E
-		if pm == 0 {
-			continue // no goroutine, no query, no error: all null (B08 D6, D7)
+	// piece is one member's run of one part: [start, end) grid indices, its read's columns and error.
+	type piece struct {
+		tier       Tier
+		start, end int
+		read       bool
+		cols       [numColumns][]Value
+		err        error
+	}
+	pieces := make([][]*piece, len(members)) // per member, per part (nil: the member owns none of it)
+	for i := range members {
+		pieces[i] = make([]*piece, len(parts))
+		for k, pt := range parts {
+			s, e := max(lo[i], pt.off), min(hi[i], pt.off+pt.n)
+			if s >= e {
+				continue
+			}
+			pieces[i][k] = &piece{tier: pt.tier, start: s, end: e}
 		}
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			start := time.Unix(p.first+int64(pt.off)*sec, 0)
-			pt.cols, pt.err = r.segment(ctx, caller, pt.tier, pt.queries, RangeQuery{Scope: scope, Window: p.step, Step: p.step,
-				Start: start, End: start.Add(time.Duration(pm-1) * p.step), PinLatencyOffset: true}, pt.n, pm)
-		}()
 	}
-	wg.Wait()
-	if err := ctx.Err(); err != nil {
-		return History{}, err
+
+	readOK := make([]bool, len(members))
+	for i, m := range members { // newest first, one member at a time (D5)
+		var wg sync.WaitGroup
+		for k, pc := range pieces[i] {
+			if pc == nil || !recorded[i] {
+				continue // an unrecorded member: no query, its points null, its piece ok (D9)
+			}
+			rs := min(pc.end, settled) - pc.start // the piece's settled points
+			if rs <= 0 {
+				continue // no goroutine, no query, no error: all null (B08 D6, D7)
+			}
+			pc.read = true
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				start := point(pc.start)
+				pc.cols, pc.err = r.segment(ctx, caller, parts[k].tier, parts[k].queries, RangeQuery{Scope: m.Scope, Window: p.step, Step: p.step,
+					Start: start, End: start.Add(time.Duration(rs-1) * p.step), PinLatencyOffset: true}, pc.end-pc.start, rs)
+			}()
+		}
+		wg.Wait()
+		if err := ctx.Err(); err != nil { // D8: the request's own deadline
+			earlier := slices.Contains(readOK[:i], true)
+			if errors.Is(err, context.Canceled) || !earlier {
+				return History{}, err
+			}
+			for _, rest := range pieces[i:] {
+				for _, pc := range rest {
+					if pc != nil {
+						pc.read, pc.err = true, context.DeadlineExceeded
+					}
+				}
+			}
+			break
+		}
+		for _, pc := range pieces[i] {
+			readOK[i] = readOK[i] || (pc != nil && pc.read && pc.err == nil)
+		}
 	}
 
 	h := History{Step: p.step, Settled: edge.UTC(), Times: make([]time.Time, p.n)}
 	for i := range h.Times {
-		h.Times[i] = time.Unix(p.first+int64(i)*sec, 0).UTC()
+		h.Times[i] = point(i).UTC()
 	}
 	var all [numColumns][]Value
 	for c := range all {
 		all[c] = make([]Value, p.n)
 	}
 	var errs []error
+	attempted, busyOnly := 0, true // busyOnly: every member read ok is also a member with a busy read
 	var busy error
-	for _, pt := range parts {
-		first := time.Unix(p.first+int64(pt.off)*sec, 0).UTC()
-		h.Segments = append(h.Segments, Segment{From: first.Add(-p.step), To: first.Add(time.Duration(pt.n-1) * p.step), Tier: pt.tier, Err: pt.err})
-		if pt.err != nil {
-			errs = append(errs, pt.err)
-			if busy == nil && errors.Is(pt.err, ErrBusy) {
-				busy = pt.err
+	for i := range members {
+		memberBusy := false
+		for _, pc := range pieces[i] {
+			if pc == nil || !pc.read {
+				continue
 			}
-			continue
+			attempted++
+			if pc.err != nil {
+				errs = append(errs, pc.err)
+				if errors.Is(pc.err, ErrBusy) {
+					memberBusy = true
+					if busy == nil {
+						busy = pc.err
+					}
+				}
+				continue
+			}
+			for c := range all {
+				copy(all[c][pc.start:], pc.cols[c])
+			}
 		}
-		for c := range all {
-			copy(all[c][pt.off:], pt.cols[c])
+		if readOK[i] && !memberBusy {
+			busyOnly = false
 		}
 	}
 	switch {
-	case busy != nil:
+	case busy != nil && busyOnly: // no member but a busy one was read: today's whole-call busy (D8)
 		return History{}, busy
-	case len(parts) > 0 && len(errs) == len(parts): // zero parts is a zero-point success (B08 D4, D6)
+	case attempted > 0 && len(errs) == attempted: // zero attempted reads is a zero-point success (B08 D4, D6)
 		return History{}, errors.Join(errs...)
+	}
+	// Segments (D7): each part cut at member boundaries, oldest first; adjacent ok pieces of one tier merge.
+	for k := range parts {
+		for i := len(members) - 1; i >= 0; i-- {
+			pc := pieces[i][k]
+			if pc == nil {
+				continue
+			}
+			seg := Segment{From: point(pc.start).UTC().Add(-p.step), To: point(pc.end - 1).UTC(), Tier: pc.tier, Err: pc.err}
+			if n := len(h.Segments); n > 0 && seg.Err == nil && h.Segments[n-1].Err == nil && h.Segments[n-1].Tier == seg.Tier {
+				h.Segments[n-1].To = seg.To
+				continue
+			}
+			h.Segments = append(h.Segments, seg)
+		}
 	}
 	// D2: a max is never below its avg, and null only when every candidate is.
 	for _, mx := range [][2]column{{colCPUMax, colCPUAvg}, {colMemMax, colMemAvg}} {
@@ -370,6 +490,27 @@ func (r *Reader) Range(ctx context.Context, caller string, scope Scope, from, to
 	h.MemoryBytesAvg, h.MemoryBytesMax = all[colMemAvg], all[colMemMax]
 	h.MemoryLimitBytes, h.NetworkRxBytesPerSecond, h.NetworkTxBytesPerSecond, h.OnlineCPUs = all[colLimit], all[colRx], all[colTx], all[colCPUs]
 	return h, nil
+}
+
+// validateMembers is RangeChain's member check (no I/O): one host, valid and distinct scopes, and
+// every Since but the oldest's after the epoch and strictly decreasing (spec L2-M4-B10 §6.2).
+func validateMembers(members []Member) error {
+	seen := make(map[string]bool, len(members))
+	for i, m := range members {
+		if err := m.Scope.Validate(); err != nil {
+			return err
+		}
+		switch {
+		case m.Scope.HostID != members[0].Scope.HostID || seen[m.Scope.ContainerID]:
+			return invalid("chain members")
+		case i <= len(members)-2 && !m.Since.After(time.Unix(0, 0)):
+			return invalid("chain members")
+		case i >= 1 && i <= len(members)-2 && !m.Since.Before(members[i-1].Since):
+			return invalid("chain members")
+		}
+		seen[m.Scope.ContainerID] = true
+	}
+	return nil
 }
 
 // segment runs one tier's queries sequentially, stopping at the first error (D24), and places the
@@ -431,23 +572,37 @@ func validateRange(caller string, scope Scope, from, to time.Time, points int) e
 // find reads the host's document and scope's record (nil when absent). A failed read is
 // ErrStateUnavailable; the caller's own cancel or deadline is returned as is.
 func (r *Reader) find(ctx context.Context, scope Scope) (*messagingv1.MetricsState, *messagingv1.MetricsState_ContainerRecord, error) {
-	doc, err := r.st.MetricsState(ctx, scope.HostID)
+	doc, err := r.state(ctx, scope.HostID)
+	if err != nil {
+		return nil, nil, err
+	}
+	return doc, record(doc, scope.ContainerID), nil
+}
+
+// state reads hostID's document (invariant 8: one naming another host is ErrStateUnavailable).
+func (r *Reader) state(ctx context.Context, hostID string) (*messagingv1.MetricsState, error) {
+	doc, err := r.st.MetricsState(ctx, hostID)
 	switch {
 	case ctx.Err() != nil:
-		return nil, nil, ctx.Err()
+		return nil, ctx.Err()
 	case err != nil && errors.Is(err, ErrStateUnavailable):
-		return nil, nil, err
+		return nil, err
 	case err != nil:
-		return nil, nil, fmt.Errorf("%w: %w", ErrStateUnavailable, err)
-	case doc == nil || doc.GetHostId() != scope.HostID: // invariant 8
-		return nil, nil, fmt.Errorf("%w: the document names another host", ErrStateUnavailable)
+		return nil, fmt.Errorf("%w: %w", ErrStateUnavailable, err)
+	case doc == nil || doc.GetHostId() != hostID: // invariant 8
+		return nil, fmt.Errorf("%w: the document names another host", ErrStateUnavailable)
 	}
+	return doc, nil
+}
+
+// record is the document's record of containerID, nil when absent.
+func record(doc *messagingv1.MetricsState, containerID string) *messagingv1.MetricsState_ContainerRecord {
 	for _, rec := range doc.GetContainers() {
-		if rec.GetContainerId() == scope.ContainerID {
-			return doc, rec, nil
+		if rec.GetContainerId() == containerID {
+			return rec
 		}
 	}
-	return doc, nil, nil
+	return nil
 }
 
 // Record reads the state and finds scope's record; found false means not recorded. No store read.

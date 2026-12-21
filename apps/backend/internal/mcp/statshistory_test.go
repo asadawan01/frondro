@@ -1,13 +1,16 @@
 package mcp
 
 import (
+	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/asadawan01/frondro/apps/backend/internal/history/historytest"
 	"github.com/asadawan01/frondro/apps/backend/internal/metricstore"
 	"github.com/asadawan01/frondro/apps/backend/internal/metricstore/metricstorefake"
 	messagingv1 "github.com/asadawan01/frondro/packages/generated-proto/observability/messaging/v1"
@@ -421,5 +424,125 @@ func TestStatsHistoryArguments(t *testing.T) {
 	defer m.reg.mu.Unlock()
 	if m.reg.calls != 0 || len(m.authz.seen()) != 0 {
 		t.Errorf("%d registry calls, authz checks %v; want nothing resolved", m.reg.calls, m.authz.seen())
+	}
+}
+
+// The chain fixture (spec L2-M4-B10 §10 T21–T23): on h1, web (created 11:17 on 11-24) and its linked
+// predecessor (created 06:30, inside dayArgs' range), both recorded; the store answers CPU 0.25 for
+// the predecessor only, so every value in a reply is the predecessor's.
+var (
+	olderWebID   = hexID("12", '1')
+	webCreated   = time.Date(2026, 11, 24, 11, 17, 0, 0, time.UTC)
+	olderCreated = time.Date(2026, 11, 24, 6, 30, 0, 0, time.UTC)
+)
+
+func chainServer(t *testing.T, archive bool, setup func(m *metricsFixture)) *metricsFixture {
+	t.Helper()
+	return monthServer(t, func(m *metricsFixture) {
+		if archive {
+			withArchive(t, m.toolFixture)
+			rec := func(id string, created, last time.Time) *messagingv1.ArchiveState_ContainerRecord {
+				return historytest.Record(id, historytest.Container("web", "p", "web", 1, false, created.UnixNano()), created.UnixNano()+1, last.UnixNano(), 0)
+			}
+			m.state2().Put("h1", rec(webID, webCreated, webCreated.Add(time.Hour)), rec(olderWebID, olderCreated, webCreated.Add(-time.Minute)))
+		}
+		doc := recorded("h1", webID, 0)
+		doc.Containers = append(doc.Containers, &messagingv1.MetricsState_ContainerRecord{ContainerId: olderWebID, LastSeenUnixNano: 1})
+		m.state.Set("h1", doc)
+		m.store.Range = func(_ metricstore.Tier, q metricstore.RangeQuery) ([]metricstore.Series, error) {
+			s := metricstore.Series{Scope: q.Scope}
+			if q.Scope.ContainerID == olderWebID && q.Name == "container_cpu_usage_seconds_total" {
+				for at := q.Start; !at.After(q.End); at = at.Add(q.Step) {
+					s.Samples = append(s.Samples, metricstore.Sample{UnixMilli: at.UnixMilli(), Value: 0.25})
+				}
+			}
+			return []metricstore.Series{s}, nil
+		}
+		if setup != nil {
+			setup(m)
+		}
+	})
+}
+
+// state2 is the archive's state fake (the metrics fixture's state is the metrics document's).
+func (m *metricsFixture) state2() *historytest.State { return m.toolFixture.state }
+
+// scopes is the distinct container ids the store was queried for.
+func (m *metricsFixture) scopes() []string {
+	var out []string
+	for _, c := range m.store.Calls() {
+		if !slices.Contains(out, c.Scope.ContainerID) {
+			out = append(out, c.Scope.ContainerID)
+		}
+	}
+	return out
+}
+
+// T21 (AC7, AC1; D3, D13) — by default the reply follows the chain: containers newest first with
+// their spans, startReason, and coverage and the summaries over the predecessor's points.
+func TestStatsHistoryChainMCP(t *testing.T) {
+	m := chainServer(t, true, nil)
+	res := m.call(t, toolGetContainerStatsHistory, dayArgs(map[string]any{"container": "web"}))
+	var out statsHistoryOut
+	res.ok(t, "chain", &out)
+	str := func(p *string) string {
+		if p == nil {
+			return "null"
+		}
+		return *p
+	}
+	var cs []string
+	for _, c := range out.Containers {
+		cs = append(cs, c.ContainerID[:2]+" "+str(c.From)+" "+str(c.To))
+	}
+	covered := 0
+	for _, p := range out.Points {
+		at, _ := time.Parse(time.RFC3339, p.Time)
+		if (p.CPUPercent != nil) != !at.After(webCreated) {
+			t.Errorf("point %s cpu %v; want the predecessor's value exactly where it owns the point", p.Time, p.CPUPercent)
+		}
+		if p.CPUPercent != nil {
+			covered++
+		}
+	}
+	want := []string{"ab 2026-11-24T11:17:00Z null", "12 2026-11-24T06:30:00Z 2026-11-24T11:17:00Z"}
+	if !slices.Equal(cs, want) || out.StartReason != "container-start" || covered == 0 || covered == len(out.Points) ||
+		out.Coverage != math.Round(1000*float64(covered)/float64(len(out.Points)))/1000 ||
+		!equalSummary(out.CPUPercent, &metricSummary{Latest: 25, Min: 25, Avg: 25, Max: 25}) {
+		t.Errorf("reply %s; want containers %q, container-start, coverage %d/%d and CPU 25 from the predecessor", res.structured, want, covered, len(out.Points))
+	}
+}
+
+// T22, T23 (AC7, AC1; D10, D11) — chain=false, a container the archive does not know, the archive
+// off and the archive unreadable all give today's reply: no chain key, only the path scope queried.
+func TestStatsHistoryChainOffMCP(t *testing.T) {
+	for _, r := range []struct {
+		name    string
+		archive bool
+		args    map[string]any
+		setup   func(m *metricsFixture)
+	}{
+		{"T22a_chain_false", true, map[string]any{"container": "web", "chain": false}, nil},
+		{"T22b_not_archived", true, map[string]any{"container": "web"}, func(m *metricsFixture) { m.state2().Put("h1") }},
+		{"T23a_archive_off", false, map[string]any{"container": "web"}, nil},
+		{"T23b_archive_unreadable", true, map[string]any{"container": "web"}, func(m *metricsFixture) { m.stateErr["h1"] = errors.New("direct get: timeout") }},
+	} {
+		t.Run(r.name, func(t *testing.T) {
+			m := chainServer(t, r.archive, r.setup)
+			res := m.call(t, toolGetContainerStatsHistory, dayArgs(r.args))
+			var out statsHistoryOut
+			res.ok(t, r.name, &out)
+			for _, k := range []string{`"containers"`, `"startReason"`, `"candidates"`} {
+				if strings.Contains(string(res.structured), k) {
+					t.Errorf("reply carries %s: %s", k, res.structured)
+				}
+			}
+			if s := m.scopes(); !slices.Equal(s, []string{webID}) || out.CPUPercent != nil {
+				t.Errorf("queried %d ids, cpu %+v; want only web's, which has no data", len(s), out.CPUPercent)
+			}
+			if rec := m.lastCall(t, 1); rec["outcome"] != outcomeOK {
+				t.Errorf("log record %v; want outcome ok", rec)
+			}
+		})
 	}
 }
