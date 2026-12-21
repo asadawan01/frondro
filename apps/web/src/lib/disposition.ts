@@ -94,6 +94,8 @@ export const DISPOSITION: Readonly<Record<string, Disposition>> = {
   // L2 🔶8 (`L2-M2-W02` D9): the ranges' grammar, and the history mode over `…/stats/history`.
   "features/stats/statsRange.ts": { kind: "wired", owner: "L2-M2-W02" },
   "features/stats/StatsHistory.tsx": { kind: "wired", owner: "L2-M2-W02" },
+  // L2 🔶18 (`L2-M4-W22` D14): the history chart's redeploy chain — dividers, tooltip names, the stop.
+  "features/stats/statsChain.ts": { kind: "wired", owner: "L2-M4-W22" },
   // L1 🔶18 (`L1-M5-W11`): the one stats owner, mounted by AppShell, and its pure model; its
   // registry replaced W11's hold under 🔶19 (`L1-M5-W13` D2, D14).
   "features/stats/series.ts": { kind: "wired", owner: "L1-M5-W11" },

@@ -262,7 +262,7 @@ describe("history relays", () => {
   // list order, first values, a present-but-empty value kept, unknown keys dropped, a smuggled `&`
   // kept inside its one value, both ids encoded. The archived relay sends no query. Cookie goes up.
   // The two search relays (L1-M9-W22 §6.6) add the comma-list selectors and drop chain and at.
-  // The stats-history relay (L2-M2-W01 D23) forwards from, to and points only; every row drops `query`.
+  // The stats-history relay (L2-M2-W01 D23) forwards from, to, points and chain (L2-M4-W22 D2) only; every row drops `query`.
   it("HR1 — forwards exactly each relay's allow-listed keys, first values, in order, with the cookie", async () => {
     const incoming =
       "?chain=false&zz=1&q=x%26chain%3Dfalse&q=second&format=ndjson&buckets=5&to=2027-01-15T09:00:00Z&from=2027-01-15T08:00:00Z" +
@@ -278,7 +278,7 @@ describe("history relays", () => {
       { name: "archived", relay: (r) => archived(r, ARCHIVED_IDS), forwarded: "http://127.0.0.1:8080/api/v1/hosts/a%2Fb/archived-containers" },
       { name: "search", relay: search, forwarded: `http://127.0.0.1:8080/api/v1/logs/search?${scope}&before=b1&limit=10&${searchFilter}&from=${T0}&to=${T1}` },
       { name: "search histogram", relay: searchHistogram, forwarded: `http://127.0.0.1:8080/api/v1/logs/histogram?${scope}&${searchFilter}&from=${T0}&to=${T1}&buckets=5` },
-      { name: "stats history", relay: (r) => statsHistory(r, IDS), forwarded: `http://127.0.0.1:8080/api/v1/hosts/host_01/containers/a%2Fb/stats/history?from=${T0}&to=${T1}&points=50` },
+      { name: "stats history", relay: (r) => statsHistory(r, IDS), forwarded: `http://127.0.0.1:8080/api/v1/hosts/host_01/containers/a%2Fb/stats/history?from=${T0}&to=${T1}&points=50&chain=false` },
     ];
     for (const row of rows) {
       const calls: [string, RequestInit][] = [];

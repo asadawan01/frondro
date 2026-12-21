@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { HISTORY_TIMEOUT_MS } from "./backend";
-import { asStatsHistory, fetchStatsHistory, STATS_HISTORY_FETCH_DEADLINE_MS, type StatsHistoryOutcome } from "./statsHistory";
+import { asStatsHistory, fetchStatsHistory, STATS_HISTORY_FETCH_DEADLINE_MS, type StatsHistoryOutcome, type StatsHistoryQuery } from "./statsHistory";
 import type { StatsHistory } from "./types";
 
 const T0 = "2026-11-24T09:55:00Z";
@@ -72,10 +72,12 @@ describe("statsHistory (L2-M2-W01, 🔶8)", () => {
   // SH1 (AC3; D24, invariant 2) — the relative relay path, both ids encoded, and only the keys the
   // caller gave in the order from, to, points; nothing pre-validated; same-origin and no-store.
   it("SH1 — requests the relative relay path with only the caller's keys, in order, same-origin and no-store", async () => {
-    const rows: { why: string; host: string; query: { from: string; to?: string; points?: number }; url: string }[] = [
+    const rows: { why: string; host: string; query: StatsHistoryQuery; url: string }[] = [
       { why: "all three, id encoded", host: "h/1", query: { points: 120, to: T1, from: T0 }, url: `/api/hosts/h%2F1/containers/c1/stats/history?from=${ENC(T0)}&to=${ENC(T1)}&points=120` },
       { why: "from alone", host: "h1", query: { from: T0 }, url: `/api/hosts/h1/containers/c1/stats/history?from=${ENC(T0)}` },
       { why: "points 0 is still sent (the backend judges)", host: "h1", query: { from: T0, points: 0 }, url: `/api/hosts/h1/containers/c1/stats/history?from=${ENC(T0)}&points=0` },
+      // W22-N2 (AC2; W22 D2) — `chain` only when the caller gives it, after `points`.
+      { why: "W22-N2 chain false, last", host: "h1", query: { chain: false, points: 50, from: T0 }, url: `/api/hosts/h1/containers/c1/stats/history?from=${ENC(T0)}&points=50&chain=false` },
     ];
     for (const row of rows) {
       const seen = stubFetch([ok]);
@@ -145,5 +147,29 @@ describe("statsHistory (L2-M2-W01, 🔶8)", () => {
       ["not a record", "history"],
     ];
     for (const [why, body] of faults) expect(asStatsHistory(body), why).toBeNull();
+  });
+
+  // W22-N1 (AC2; W22 D3) — the chain narrows all or nothing and never costs the body: a body without
+  // a valid, non-empty `containers` is today's model with no `chain` key.
+  it("W22-N1 — narrows containers, startReason and candidates totally", () => {
+    const A = "894dcb33909f".padEnd(64, "a");
+    const B = "c0ffee000001".padEnd(64, "b");
+    const SUB_MS = "2026-11-24T10:02:30.123456789Z";
+    const record = (id: string, name: string) => ({ id, name, image: "img", composeProject: "p", composeService: "s", composeNumber: 1, composeOneoff: false, createdAt: null, startedAt: null, firstArchivedAt: null, lastArchivedAt: null, removedAt: null });
+    const two = [{ containerId: A, name: "gostream", from: SUB_MS, to: null }, { containerId: B, name: "gostream-old", from: null, to: SUB_MS }];
+    const rows: { why: string; extra: Record<string, unknown>; chain: unknown }[] = [
+      { why: "(a) two members, ambiguous + 2 candidates", extra: { containers: two, startReason: "ambiguous-predecessor", candidates: [record("x1", "a"), { bad: true }, record("x2", "b")] }, chain: { members: [{ containerId: A, name: "gostream", from: ms("2026-11-24T10:02:30.123Z"), to: null }, { containerId: B, name: "gostream-old", from: null, to: ms("2026-11-24T10:02:30.123Z") }], startReason: "ambiguous-predecessor", candidates: [record("x1", "a"), record("x2", "b")] } },
+      { why: "(b) chain of one + container-start", extra: { containers: [{ containerId: A, name: "gostream", from: T0, to: null }], startReason: "container-start" }, chain: { members: [{ containerId: A, name: "gostream", from: ms(T0), to: null }], startReason: "container-start", candidates: [] } },
+      { why: "(c) no containers", extra: {}, chain: undefined },
+      { why: "(d) containers empty", extra: { containers: [], startReason: "container-start" }, chain: undefined },
+      { why: "(e) one bad member drops the whole chain", extra: { containers: [two[0], { ...two[1], from: "nope" }] }, chain: undefined },
+      { why: "(f) unknown startReason", extra: { containers: two, startReason: "retention" }, chain: { members: expect.any(Array), startReason: null, candidates: [] } },
+      { why: "(g) candidates without ambiguous-predecessor", extra: { containers: two, startReason: "container-start", candidates: [record("x1", "a")] }, chain: { members: expect.any(Array), startReason: "container-start", candidates: [] } },
+    ];
+    for (const row of rows) {
+      const got = asStatsHistory({ ...BODY, ...row.extra });
+      if (row.chain === undefined) expect(got, row.why).toStrictEqual(NARROWED);
+      else expect(got, row.why).toEqual({ ...NARROWED, chain: row.chain });
+    }
   });
 });

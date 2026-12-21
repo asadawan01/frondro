@@ -1130,6 +1130,14 @@ kbd,
   top: calc(100% + var(--s-1));
   right: 0;
 }
+/* L2-M4-W22 D6: the earlier container's name under the tip's time; it wraps inside the tip's
+   ≈ 170 px clamp (charts.tsx tipLeft) less its padding. No colour of its own. */
+.chart__tip-label {
+  max-width: 152px;
+  margin-bottom: 3px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .chart__tip-row {
   display: flex;
   align-items: center;

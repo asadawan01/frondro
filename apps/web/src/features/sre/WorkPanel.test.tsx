@@ -376,7 +376,7 @@ describe("the work panel, live and re-opened", { timeout: 20_000 }, () => {
     await replay(m, REC);
     expect(m.h.calls).toHaveLength(0);
     select(m, "w2");
-    expect(m.h.calls.map((c) => [c.containerId, c.query])).toEqual([[A, { from: "2026-11-27T13:40:00.000Z", to: "2026-11-27T14:20:00.000Z", points: 120 }]]);
+    expect(m.h.calls.map((c) => [c.containerId, c.query])).toEqual([[A, { from: "2026-11-27T13:40:00.000Z", to: "2026-11-27T14:20:00.000Z", points: 120, chain: false }]]);
     await resolve(m, 0, ok(statsHistoryFixture({ end: 1795789200000, stepMs: 20_000, n: 120, seamIndex: 30, rollup: "unavailable" })));
     const a = chartOf(m, A);
     expect([...a.querySelectorAll("svg[role=img]")].map((s) => s.getAttribute("aria-label"))).toEqual(["Memory used · aaaaaaaaaaaa", "CPU percent · aaaaaaaaaaaa"]);

@@ -1006,25 +1006,33 @@ docker logs docker-observability-metrics-writer-1 2>&1 | grep -c 'its budget'
 Each wording below is copied from its constant, cited by `file:line`. If the two differ, the code is
 right.
 
-**(a) The Stats tab's history view** (`apps/web/src/features/stats/StatsHistory.tsx:44-56`). The `1 min`
+**(a) The Stats tab's history view** (`apps/web/src/features/stats/StatsHistory.tsx:52-73`). The `1 min`
 and `5 min` ranges are live and keep their own text (`LIVE_COPY`, `apps/web/src/features/stats/stats.tsx:223`);
 every other range reads the recorded history.
 
+History ranges follow a recreated container's earlier containers, as the Logs tab does; the `1 min` and
+`5 min` ranges, the header and Details describe the current container only.
+
 | Wording | Constant | When it shows | What to do |
 |---|---|---|---|
-| "Recorded history from … to …. Drag across a chart to zoom in, or click a point to open the logs from that time." | `HISTORY_COPY` `:44` | a history range with points | — |
-| "Points before … come from long-term summaries; zooming in there may show less detail." | `NOTE_BEFORE` `:45` | the chart reaches both tiers: points before the date come from the rollup tier. Shown only when the rollup tier answered. It describes the points on screen, not a zoom boundary: zooming in there may still return full detail | nothing; the date is the rollup watermark, about `METRICS_ROLLUP_DELAY` (24 h) ago |
-| "Points in this range come from long-term summaries; zooming in may show less detail." | `NOTE_ALL` `:46` | every point on the chart comes from the rollup tier (the range is older than the raw retention, or its step is coarse) | nothing |
-| "Loading the recorded history…" | `LOADING` `:47` | the read is in flight | — |
-| "Nothing was recorded for this container in this range." | `EMPTY` `:48` | the read answered with no point. History starts when the writer first ran (§10.1) | pick another range |
-| "Points from … to … couldn't be read right now, so they are missing." | `PARTIAL` `:49` | one tier did not answer; the other tier's points render | the card's tier rows, (b) |
-| "**Not recorded.** No metrics history is stored for this container. Its host may have metrics turned off, run an older agent, sample more containers than its limit, or not have recorded it yet." | `NOT_RECORDED` `:50` | 404 `metrics_disabled`: the host's publisher is off (`METRICS_RESOLUTION=0`), its agent predates the publisher (the card's publisher row says *Not reported*), the container is past the agent's sampled-container limit, it is not recorded yet, or its record was evicted past 4096 removals (`metrics_writer_cleanup_untracked_total`, §10.7) | the card's host rows; upgrade the bundle (§9.2) |
-| "The metrics history can't be read right now." | `UNAVAILABLE` `:51` | 503 `metrics_unavailable`: the metrics state or both tiers did not answer, or the read timed out | the card, (b); the stores' `docker ps` line (§10.1) |
-| "The metrics history is busy. Try again in a moment." | `BUSY` `:52` | 503 `busy`: the viewer's 2 reads per tier, or the backend's pool of `METRICSTORE_MAX_CONCURRENT_QUERIES` (default 8), are in use. The same user's MCP calls share that viewer's 2 | wait, or close other history charts |
-| "This range can't be shown. Pick a shorter range." | `INVALID_RANGE` `:53` | 400 `invalid_range`: the range is over 366 days | a shorter range |
-| "This range can't be shown. Pick another range." | `INVALID` `:54` | any other 400 | another range |
-| "This host is no longer registered." | `HOST_GONE` `:55` | the host was removed from the registry (§5) | — |
-| "You can't view this container's metrics history." | `DENIED` `:56` | the route guard refused the read | — |
+| "Recorded history from … to …. Drag across a chart to zoom in, or click a point to open the logs from that time." | `HISTORY_COPY` `:52` | a history range with points | — |
+| "Points before … come from long-term summaries; zooming in there may show less detail." | `NOTE_BEFORE` `:53` | the chart reaches both tiers: points before the date come from the rollup tier. Shown when any part of the rollup tier answered; the date is the end of its last piece. It describes the points on screen, not a zoom boundary: zooming in there may still return full detail | nothing; the date is the rollup watermark, about `METRICS_ROLLUP_DELAY` (24 h) ago |
+| "Points in this range come from long-term summaries; zooming in may show less detail." | `NOTE_ALL` `:54` | every point on the chart comes from the rollup tier (the range is older than the raw retention, or its step is coarse) | nothing |
+| "Loading the recorded history…" | `LOADING` `:55` | the read is in flight | — |
+| "Nothing was recorded for this container in this range." | `EMPTY` `:56` | the read answered with no point. History starts when the writer first ran (§10.1) | pick another range |
+| "Points from … to … couldn't be read right now, so they are missing." — with several spans, "Points from … to …, from … to … and from … to … couldn't be read right now, so they are missing." | `PARTIAL` `:58` | a tier, or one container of the chain, did not answer; the other points render | the card's tier rows, (b) |
+| "**Not recorded.** No metrics history is stored for this container. Its host may have metrics turned off, run an older agent, sample more containers than its limit, or not have recorded it yet." | `NOT_RECORDED` `:63` | 404 `metrics_disabled`: the host's publisher is off (`METRICS_RESOLUTION=0`), its agent predates the publisher (the card's publisher row says *Not reported*), the container is past the agent's sampled-container limit, it is not recorded yet, or its record was evicted past 4096 removals (`metrics_writer_cleanup_untracked_total`, §10.7) | the card's host rows; upgrade the bundle (§9.2) |
+| "The metrics history can't be read right now." | `UNAVAILABLE` `:64` | 503 `metrics_unavailable`: the metrics state or both tiers did not answer, or the read timed out | the card, (b); the stores' `docker ps` line (§10.1) |
+| "The metrics history is busy. Try again in a moment." | `BUSY` `:65` | 503 `busy`: the viewer's 2 reads per tier, or the backend's pool of `METRICSTORE_MAX_CONCURRENT_QUERIES` (default 8), are in use. The same user's MCP calls share that viewer's 2 | wait, or close other history charts |
+| "This range can't be shown. Pick a shorter range." | `INVALID_RANGE` `:66` | 400 `invalid_range`: the range is over 366 days | a shorter range |
+| "This range can't be shown. Pick another range." | `INVALID` `:67` | any other 400 | another range |
+| "This host is no longer registered." | `HOST_GONE` `:68` | the host was removed from the registry (§5) | — |
+| "You can't view this container's metrics history." | `DENIED` `:69` | the route guard refused the read | — |
+| "… · <the stop text below>" (the stop's time, then its full text) | `CHAIN_STOP` `:73` | under the header, when the chain stops inside the range | as the stop text below |
+| "Earlier container … (…)" — the name and the first 12 characters of the id | `earlierLabel`, `apps/web/src/features/stats/statsChain.ts:21` | a dashed line at a redeploy, labelled with the earlier container, and the tooltip of that container's points | nothing |
+| "Start of this service's history" | `historyStartText`, `apps/web/src/features/logs/logStore.ts:144` | a solid line where the chain stops inside the range: no earlier container links to the oldest one shown | nothing |
+| "History stops here · more than one earlier container could come before this one: …" | `historyStartText`, `apps/web/src/features/logs/logStore.ts:156` | the chain stops because more than one earlier container could come first; up to five are named | open the candidates from the archived list (§9) |
+| "History stops here · this chart follows at most 32 containers of this service" | `CHAIN_LIMIT_TEXT`, `apps/web/src/features/stats/statsChain.ts:18` | the range reaches back past 32 containers of the service | a Custom range ending earlier |
 
 **(b) The Metrics status card** (Settings, admins only; `apps/web/src/features/settings/MetricsStatusCard.tsx`;
 the body is `GET /api/v1/admin/metrics/status`, `apps/backend/internal/api/metricsstatus.go`). The backend
