@@ -2,11 +2,13 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"math"
 	"strings"
 	"time"
 
 	"github.com/asadawan01/frondro/apps/backend/internal/auth"
+	"github.com/asadawan01/frondro/apps/backend/internal/history"
 	"github.com/asadawan01/frondro/apps/backend/internal/metricstore"
 )
 
@@ -22,6 +24,7 @@ type statsHistoryIn struct {
 	Since     string `json:"since" jsonschema:"an RFC 3339 time; the start of the range"`
 	Until     string `json:"until,omitempty" jsonschema:"an RFC 3339 time; the end of the range, at most 366 days after since; default now"`
 	Points    int    `json:"points,omitempty" jsonschema:"the most points to return, 10 to 60; default 30; fewer may come back"`
+	Chain     *bool  `json:"chain,omitempty" jsonschema:"also read the earlier containers of the same service or name; default true"`
 }
 
 const (
@@ -62,7 +65,7 @@ type statsHistoryOut struct {
 	To                      string           `json:"to"`
 	StepSeconds             int64            `json:"stepSeconds"`
 	Coverage                float64          `json:"coverage"`   // share of points with any data, 3 decimals
-	Segments                []historySegment `json:"segments"`   // 1 or 2, rollup first
+	Segments                []historySegment `json:"segments"`   // 1 or 2 per tier run, rollup first; more when a chain member could not be read
 	CPUPercent              *metricSummary   `json:"cpuPercent"` // null when no point has the metric
 	MemoryBytes             *metricSummary   `json:"memoryBytes"`
 	NetworkRxBytesPerSecond *metricSummary   `json:"networkRxBytesPerSecond"`
@@ -71,6 +74,19 @@ type statsHistoryOut struct {
 	OnlineCpus              *float64         `json:"onlineCpus"`
 	Points                  []historyPoint   `json:"points"`     // oldest first, ≤ points
 	Unsearched              []unsearchedHost `json:"unsearched"` // [] never null
+	// Present only when the chain was resolved (spec L2-M4-B10 D11, D13): newest first, the path first.
+	Containers  []chainMemberOut `json:"containers,omitempty"`
+	StartReason string           `json:"startReason,omitempty"` // only when the chain stops inside the range (D6)
+	Candidates  []archivedView   `json:"candidates,omitempty"`  // only with ambiguous-predecessor
+}
+
+// chainMemberOut is one container of the chain and its span, unclipped (spec L2-M4-B10 D4; REST's
+// chainMemberView).
+type chainMemberOut struct {
+	ContainerID string  `json:"containerId"`
+	Name        string  `json:"name"`
+	From        *string `json:"from"` // the member's start, creation else first archived; null when unknown
+	To          *string `json:"to"`   // the next newer member's start; null for the requested container
 }
 
 // historyTrailNote is the fixed answer when no point of the range has settled. The reply cannot say
@@ -159,7 +175,9 @@ func (s *server) resolveHistoryTarget(ctx context.Context, user auth.User, rec *
 }
 
 // getContainerStatsHistory runs §6.3's order (D20): the arguments, the reader, the target with its
-// authorization, then one Range retried once on busy (D11), then the shaping. A failed tier is a
+// authorization, the chain (spec L2-M4-B10 D10, D13: archive off, not archived or unreadable reads
+// the target alone; an authorization error is internal_error), then one RangeChain retried once on
+// busy (D11), then the shaping. A failed tier is a
 // success with an unavailable segment, logged as outcome partial and nothing more (D5). A range with
 // no settled point is a success with historyTrailNote, decided after Range (spec L2-M2-B08 D14).
 func (s *server) getContainerStatsHistory(ctx context.Context, user auth.User, rec *callRecord, in statsHistoryIn) (any, bool, error) {
@@ -174,9 +192,24 @@ func (s *server) getContainerStatsHistory(ctx context.Context, user auth.User, r
 	if err != nil {
 		return nil, false, err
 	}
-	scope := metricstore.Scope{HostID: tg.hostID, ContainerID: tg.id}
+	members := []metricstore.Member{{Scope: metricstore.Scope{HostID: tg.hostID, ContainerID: tg.id}}}
+	var lin *history.Lineage
+	if chainOn(in.Chain) && s.history != nil {
+		l, err := s.history.ResolveChain(ctx, user, tg.hostID, tg.id, since)
+		switch {
+		case err == nil:
+			lin, members = &l, make([]metricstore.Member, len(l.Members))
+			for i, m := range l.Members {
+				members[i] = metricstore.Member{Scope: metricstore.Scope{HostID: tg.hostID, ContainerID: m.ID}, Since: time.Unix(0, m.Start())}
+			}
+		case ctx.Err() != nil: // the call's own end, as RangeChain would report it
+			return nil, false, metricsFailure(ctx.Err())
+		case errors.Is(err, history.ErrAuthz):
+			return nil, false, errInternal
+		}
+	}
 	h, err := retryStore(ctx, s.retryDelay, metricstore.ErrBusy, func() (metricstore.History, error) {
-		return s.metrics.Range(ctx, user.Username, scope, since, until, points)
+		return s.metrics.RangeChain(ctx, user.Username, members, since, until, points)
 	})
 	if err != nil {
 		return nil, false, metricsFailure(err)
@@ -187,6 +220,19 @@ func (s *server) getContainerStatsHistory(ctx context.Context, user auth.User, r
 	}
 	out, degraded := newStatsHistoryOut(h)
 	out.HostID, out.ContainerID, out.ContainerName, out.Unsearched = tg.hostID, tg.id, tg.name, tg.unsearched
+	if lin != nil {
+		for i, m := range lin.Members {
+			v := chainMemberOut{ContainerID: m.ID, Name: m.Container.GetName(), From: timeView(m.Start())}
+			if i > 0 {
+				v.To = timeView(lin.Members[i-1].Start())
+			}
+			out.Containers = append(out.Containers, v)
+		}
+		out.StartReason = string(lin.StartReason)
+		if lin.StartReason == history.ReasonAmbiguous {
+			out.Candidates = archivedViews(lin.Candidates)
+		}
+	}
 	return out, degraded || len(tg.unsearched) > 0, nil
 }
 

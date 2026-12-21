@@ -178,7 +178,12 @@ func NewHandler(cfg Config) http.Handler {
 			"trails real time by about 30 seconds: the newest point ends at or before until and at least 30 seconds " +
 			"before now, a step still in progress is not included, and a range with no settled point returns a note " +
 			"instead of points. segments say which store tier served each part (raw, or rollup for older data) and " +
-			"whether it could be read; coverage is the share of points with any data. To read a container whose host " +
+			"whether it could be read; coverage is the share of points with any data. By default (chain, default true) " +
+			"the history also covers the earlier containers of the same compose service or name, each read by its own " +
+			"id: containers lists them newest first with the time each began, startReason says why the chain stops " +
+			"when it stops inside the range (container-start, ambiguous-predecessor with candidates, or chain-limit " +
+			"after 32 containers), and a segment is unavailable where one container's data could not be read. " +
+			"chain=false reads only this container. To read a container whose host " +
 			"is offline, or one that was removed, pass host and its full 64-character id: the agent is then not " +
 			"asked. For the current values and the last 5 minutes at full detail, use get_container_stats. " +
 			"metrics_disabled means the container has no recorded history."},

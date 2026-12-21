@@ -156,6 +156,9 @@ const (
 	ReasonAmbiguous      StartReason = "ambiguous-predecessor"
 	ReasonRetention      StartReason = "retention"
 	ReasonArchiveStart   StartReason = "archive-start" // valid, never emitted: nothing stored records it (D6, R4)
+	// ReasonChainLimit: the chain reached maxChainMembers with a further viewable link (spec
+	// L2-M4-B10 D5, D6). Only ResolveChain emits it; a log page never does.
+	ReasonChainLimit StartReason = "chain-limit"
 )
 
 // Page is one page across the chain, ascending.
@@ -242,27 +245,56 @@ func (s *Service) canView(ctx context.Context, u auth.User, hostID, id string) (
 // candidate is dropped (D9). The path container itself is the caller's to authorize (the route
 // guard; the MCP tool's own check). No record of it is ErrNotArchived (D3).
 func (s *Service) resolve(ctx context.Context, u auth.User, q Query) (*chain, error) {
-	st, err := s.state.State(ctx, q.HostID)
+	ch, l, err := s.start(ctx, q.HostID, q.ContainerID)
 	if err != nil {
 		return nil, err
 	}
-	recs := records(st)
-	i := slices.IndexFunc(recs, func(r Record) bool { return r.ID == q.ContainerID })
-	if i < 0 {
-		return nil, ErrNotArchived
-	}
-	ch := &chain{host: q.HostID, members: []Record{recs[i]}, reason: ReasonContainerStart}
 	if !q.Chain {
 		return ch, nil
 	}
-	l := newLinker(recs)
+	if err := s.walk(ctx, u, q.HostID, l, ch, nil); err != nil {
+		return nil, err
+	}
+	return ch, nil
+}
+
+// start reads the host's document once and returns the chain of the path container alone, and
+// the linker over the document's records.
+func (s *Service) start(ctx context.Context, hostID, containerID string) (*chain, *linker, error) {
+	st, err := s.state.State(ctx, hostID)
+	if err != nil {
+		return nil, nil, err
+	}
+	recs := records(st)
+	i := slices.IndexFunc(recs, func(r Record) bool { return r.ID == containerID })
+	if i < 0 {
+		return nil, nil, ErrNotArchived
+	}
+	return &chain{host: hostID, members: []Record{recs[i]}, reason: ReasonContainerStart}, newLinker(recs), nil
+}
+
+// walkBound stops a walk early (spec L2-M4-B10 D5): at a member starting at or before since (the
+// chain covers the range: no reason), or before a link that would exceed max members (chain-limit).
+type walkBound struct {
+	since int64 // unix ns
+	max   int
+}
+
+// walk extends ch from its last member over the authorization cut until nothing links; b nil
+// walks the whole chain (the log routes' walk).
+func (s *Service) walk(ctx context.Context, u auth.User, hostID string, l *linker, ch *chain, b *walkBound) error {
 	for {
-		link, candidates := l.predecessor(ch.members[ch.last()])
+		m := ch.members[ch.last()]
+		if b != nil && m.Start() <= b.since {
+			ch.reason = ""
+			return nil
+		}
+		link, candidates := l.predecessor(m)
 		if link == nil {
 			for _, c := range candidates {
-				ok, err := s.canView(ctx, u, q.HostID, c.ID)
+				ok, err := s.canView(ctx, u, hostID, c.ID)
 				if err != nil {
-					return nil, err
+					return err
 				}
 				if ok {
 					ch.candidates = append(ch.candidates, c)
@@ -271,17 +303,57 @@ func (s *Service) resolve(ctx context.Context, u auth.User, q Query) (*chain, er
 			if len(ch.candidates) > 0 { // every candidate denied reads as nothing linked
 				ch.reason = ReasonAmbiguous
 			}
-			return ch, nil
+			return nil
 		}
-		ok, err := s.canView(ctx, u, q.HostID, link.ID)
+		ok, err := s.canView(ctx, u, hostID, link.ID)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if !ok {
-			return ch, nil
+			return nil
+		}
+		if b != nil && len(ch.members) == b.max {
+			ch.reason = ReasonChainLimit
+			return nil
 		}
 		ch.members = append(ch.members, *link)
 	}
+}
+
+// maxChainMembers is the most members ResolveChain returns (spec L2-M4-B10 D5); equal to
+// metricstore.MaxMembers.
+const maxChainMembers = 32
+
+// Start is the record's creation, else its first archived instant (unix ns; 0 when neither)
+// (spec L2-M4-B10 D4).
+func (r Record) Start() int64 {
+	if c := r.Container.GetCreatedUnixNano(); c != 0 {
+		return c
+	}
+	return r.FirstArchived
+}
+
+// Lineage is one container's chain for a read outside the log store (spec L2-M4-B10).
+type Lineage struct {
+	Members     []Record    // newest first: [0] the path container, each next the previous one's predecessor
+	StartReason StartReason // "" when the oldest member starts at or before since: the chain covers the range
+	Candidates  []Record    // only with ReasonAmbiguous: the viewable immediate candidates, newest first
+}
+
+// ResolveChain reads the host's archive document once and walks the chain from containerID back
+// over the authorization cut (a denied link ends it as if nothing linked; a denied candidate is
+// dropped), stopping once a member starts at or before since, or at maxChainMembers with
+// ReasonChainLimit. The path container is the caller's to authorize. Errors: ErrNotArchived, the
+// state source's (ErrStateUnavailable), ErrAuthz, ctx's.
+func (s *Service) ResolveChain(ctx context.Context, u auth.User, hostID, containerID string, since time.Time) (Lineage, error) {
+	ch, l, err := s.start(ctx, hostID, containerID)
+	if err != nil {
+		return Lineage{}, err
+	}
+	if err := s.walk(ctx, u, hostID, l, ch, &walkBound{since: since.UnixNano(), max: maxChainMembers}); err != nil {
+		return Lineage{}, err
+	}
+	return Lineage{Members: ch.members, StartReason: ch.reason, Candidates: ch.candidates}, nil
 }
 
 // Archived is the host's archived containers the user may view, newest last line first, then by

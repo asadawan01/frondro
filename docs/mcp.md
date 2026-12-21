@@ -308,7 +308,7 @@ and the three tools after it read only the archive.
 | `get_container_logs` | `container`, `host?`, `lines?` (1–5000, default 100), `until?` (RFC 3339), `stream?` (stdout or stderr), `level?` (trace, debug, info, warn, error), `before?` and `after?` (a cursor this server returned), `since?` (RFC 3339), `chain?` (default true), `include_removed?` (default false) | lines, oldest first. The default call reads the newest lines from the agent and returns `olderCursor`, the hand-off into the archive; `before`, `after` and `since` read the archive, at most 1,000 lines a call, and `olderCursor`/`newerCursor` continue. With `chain`, a read back crosses into the earlier containers of the same service or name, each crossing a line of `kind` `divider` with that container's `containerId`. `source` (`archive` or `tail`) and `archive` (`archived`, `not_archived` or `unavailable`) say where the lines came from; `archiveHorizon` is the last archived line and `startReason` says the chain's first line was reached. `level` leaves out lines with no level |
 | `search_container_logs` | `container`, `query` (1–256 characters, a plain substring, not a regex), `host?`, `case_sensitive?` (default false), `limit?` (1–500, default 50), `stream?`, `level?`, `until?`, `before?`, `since?`, `chain?`, `include_removed?` | the newest matches over all of the container's archived history, its earlier containers included, oldest first, each with a `cursor` for `get_log_context`. `olderCursor` continues with `before`, and the first call also returns `totalMatches`, a best-effort count. A container that is not archived is searched in its newest 5,000 lines from the agent, and `source`/`archive` say so |
 | `get_container_stats` | `container`, `host?`, `include_samples?` | the latest, minimum, average and maximum of CPU %, memory, memory % and the network rates over the agent's window of about 5 minutes, plus up to 60 samples on request. Its description points to `get_container_stats_history` for anything older than about 5 minutes |
-| `get_container_stats_history` | `container`, `since` (RFC 3339), `host?`, `until?` (RFC 3339, default now, at most 366 days after `since`), `points?` (10–60, default 30; a maximum, and fewer may come back) | one container's recorded CPU, memory and network history beyond the agent's window, from both metric tiers: four summaries, the memory limit and online CPUs, and up to `points` evenly spaced points, oldest first. It never asks an agent for the data. See *Metrics history* below |
+| `get_container_stats_history` | `container`, `since` (RFC 3339), `host?`, `until?` (RFC 3339, default now, at most 366 days after `since`), `points?` (10–60, default 30; a maximum, and fewer may come back), `chain?` (default true) | one container's recorded CPU, memory and network history beyond the agent's window, from both metric tiers, across its earlier containers by default: four summaries, the memory limit and online CPUs, and up to `points` evenly spaced points, oldest first. It never asks an agent for the data. See *Metrics history* below |
 | `get_log_context` | `container`, `cursor` (any cursor these tools returned), `host?`, `lines_before?` and `lines_after?` (1–200, default 10), `chain?`, `include_removed?` | the archived lines around the cursor's position, oldest first; `anchor` is the index of the cursor's own line, or -1. It does not cross into an earlier container: a divider line and a cursor mark the edge |
 | `get_log_histogram` | `container`, `host?`, `since?` (default the first archived line), `until?` (default now), `buckets?` (1–200, default 100), `query?`, `case_sensitive?`, `stream?`, `level?`, `chain?`, `include_removed?` | one container's archived line counts per time bucket, split stdout and stderr, across its earlier containers; `total` is the sum |
 | `search_logs` | `query`, `host?`, `name?` (an exact container name), `compose_service?` (an exact compose service), `case_sensitive?`, `limit?` (1–500, default 50, shared by every container), `stream?`, `level?`, `since?`, `until?`, `include_removed?` | the matches in many containers' archives, grouped per container with each match's `cursor` and that container's `olderCursor` (continue it with `search_container_logs`). Only archived containers are searched, the most recently active first, one after another, each without its earlier containers. `containersNotSearched` counts those past 25, the limit or the time budget |
@@ -378,7 +378,8 @@ only the archive knows are resolved too, the newest of one name on a host first.
   - `hostId`, `containerId` and `containerName` (absent in the direct form).
   - `from` and `to`: the interval the points cover. `stepSeconds`: the step between points.
   - `coverage`: the share of points with any data, to 3 decimals.
-  - `segments`: one or two `{from, to, stepSeconds, tier, status}`, rollup first. `tier` is `raw` or `rollup`, and
+  - `segments`: one or two `{from, to, stepSeconds, tier, status}`, rollup first; more when a container of the chain
+    could not be read. `tier` is `raw` or `rollup`, and
     `status` is `ok` or `unavailable`.
   - Four summaries, `cpuPercent` (percent of one CPU), `memoryBytes`, `networkRxBytesPerSecond` and
     `networkTxBytesPerSecond`, each `{latest, min, avg, max}`, or `null` when no point carries the metric.
@@ -386,6 +387,18 @@ only the archive knows are resolved too, the newest of one name on a host first.
   - `points[]`, oldest first, each `{time, cpuPercent, cpuPercentMax, memoryBytes, memoryBytesMax,
     networkRxBytesPerSecond, networkTxBytesPerSecond}`. `time` is the end of the point's window, and `null` is no data.
   - `unsearched`: the hosts a lookup without `host` could not search.
+  - `containers`, `startReason` and `candidates`: the containers the history covers, and why it stops (*Across
+    redeploys* below). They are absent when the history is the named container's alone.
+- **Across redeploys.** By default (`chain` true) the history continues into the earlier containers of the same
+  compose service or name, linked by the same rules as `get_container_logs`. Each container is read by its own id,
+  never by its name, and a point belongs to the container whose life the end of its window falls in, so the point
+  whose window holds a redeploy shows the newer container. `containers` lists them newest first, each
+  `{containerId, name, from, to}`: `from` is when the container was created (or first archived), and `to` is when the
+  next newer one was created, `null` for the named container. `startReason` appears only when the chain stops
+  inside the range: `container-start` (no earlier container), `ambiguous-predecessor` (more than one could be the
+  earlier container; `candidates` lists those you may view, newest first) or `chain-limit` (the chain reached 32
+  containers). A container with no record in the archive, or an archive that is off or cannot be read, is read
+  alone. `chain=false` reads only the named container.
 - **`points` is a maximum.** The step is rounded up to a clean value (2 seconds to 1 day, then whole days) and is
   never finer than twice the host's sample interval, so fewer points than asked may come back: 7 days gives 28 points
   at the default 30, and 30 days gives 30 at the default and 60 at 60.
@@ -402,7 +415,8 @@ only the archive knows are resolved too, the newest of one name on a host first.
   offline host's containers and a removed container, even one with no log-archive record, which has no page in the
   dashboard. The reply then has no `containerName`. Any other `container` is looked up through the agents, as
   `get_container_stats` does.
-- **One failed tier is still an answer.** That segment is `unavailable`, its points are `null` and `coverage` drops.
+- **One failed tier, or one container of the chain that could not be read, is still an answer.** That segment is
+  `unavailable`, its points are `null` and `coverage` drops.
   Only when nothing can be read does the call fail, with `metrics_unavailable`.
 - **Where the data starts.** History begins when the metrics writer first ran. A container older than that has
   nothing before it, and those points are `null`.
