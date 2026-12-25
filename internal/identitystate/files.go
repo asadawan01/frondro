@@ -1,7 +1,7 @@
 // Package identitystate is the NATS identity state of one install: the operator's keys and account
 // JWTs, the hosts' identities, the revocations and the server include, with the one lock every change
 // is made under (spec L2-M5-I07; L2_SCOPE.md §3.4.4). hostctl uses it, and so does the issuer service,
-// which mounts shared/, nats/ and registry/ and never a directory that holds operator.nk.
+// which mounts shared/, issuer/, nats/ and registry/ and never a directory that holds operator.nk.
 //
 // Only Begin returns a Session, and only a Session changes the state, so a change without the lock
 // does not compile (D19). The package never imports packages/logging, prints, reads an environment
@@ -22,8 +22,9 @@ import (
 	"time"
 )
 
-// The state directory's layout (§6.1). operator/ holds every seed and is never mounted; shared/ holds
-// no seed, ever, and is made for the issuer to mount.
+// The state directory's layout (§6.1). operator/ holds the operator's, the accounts' and the agent signing
+// seeds and is never mounted; shared/ holds no seed, ever, and is made for the issuer to mount, as is
+// IssuerDir, which holds the issuer's own seeds.
 const (
 	OperatorDir = "operator"
 	SharedDir   = "shared"

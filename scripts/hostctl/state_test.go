@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -175,7 +176,8 @@ func dropUser(name string) func(m map[string]any) {
 
 // TestInitAddKeepSecretsInStateDir: init and add write only under the state directory, leave no
 // temp file, and credential material lands exactly where §6.2 puts it: seeds in operator/*.nk and
-// creds/, JWTs also in operator/*.jwt, shared/app.jwt and the include, nothing in registry/ (AC1, AC7; inv. 2).
+// creds/ and in issuer/, JWTs also in operator/*.jwt, shared/app.jwt and the include, nothing in registry/ (AC1,
+// AC7; inv. 2).
 func TestInitAddKeepSecretsInStateDir(t *testing.T) {
 	root := setup(t)
 	before := snapshot(t, root)
@@ -204,8 +206,10 @@ func TestInitAddKeepSecretsInStateDir(t *testing.T) {
 	for _, u := range append(loadGrants(t).UserNames(), "agent-host_03") {
 		creds = append(creds, "creds/"+u+".creds")
 	}
+	creds = append(creds, "issuer/system.creds") // L2-M5-I08 §6.1
 	want := map[string][]string{
-		"nkey-seed": append([]string{"operator/agent-signer.nk", "operator/app.nk", "operator/operator.nk", "operator/sys.nk"}, creds...),
+		"nkey-seed": append([]string{"operator/agent-signer.nk", "operator/app.nk", "operator/operator.nk", "operator/sys.nk",
+			"issuer/operator-signing.nk"}, creds...),
 		"jwt": append([]string{"nats/operator.conf", "shared/app.jwt", "operator/operator.jwt", "operator/sys.jwt"},
 			creds...),
 		"nats-jwt-block": creds,
@@ -233,6 +237,8 @@ func TestStateModes(t *testing.T) {
 		"secrets/sre_agent_shared_secret": 0o644,                                                 // L2-M3-S08 D3 (D-90: nonroot sre-agent and web read it)
 		"admin_password":                  0o600,                                                 // X08-T6 (L2-M4-X08 D3)
 		"shared":                          0o700, "shared/.lock": 0o600, "shared/app.jwt": 0o600} // L2-M5-I07 §6.1
+	maps.Copy(want, map[string]fs.FileMode{"issuer": 0o700, "issuer/operator-signing.nk": 0o600, "issuer/system.creds": 0o600,
+		"secrets/issuer_shared_secret": 0o644}) // L2-M5-I08 §6.1
 	for _, name := range identitystate.OperatorFiles() {
 		want["operator/"+name] = 0o600
 	}

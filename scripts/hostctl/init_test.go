@@ -35,18 +35,21 @@ func TestInitCreatesOperatorState(t *testing.T) {
 	f := loadGrants(t)
 
 	wantOut := []string{"hostctl init: state directory " + state, "hostctl init: operator created (operator/)",
+		"hostctl init: operator signing key created (issuer/operator-signing.nk)", // L2-M5-I08 §6.5
 		"hostctl init: account APP created (JetStream disk 2528 MiB)"}
 	for _, u := range f.UserNames() {
 		wantOut = append(wantOut, fmt.Sprintf("hostctl init: user %s created (creds/%s.creds)", u, u))
 	}
-	wantOut = append(wantOut, "hostctl init: server include written (nats/operator.conf)",
+	wantOut = append(wantOut, "hostctl init: issuer system user created (issuer/system.creds)", // L2-M5-I08 §6.5
+		"hostctl init: server include written (nats/operator.conf)",
 		"hostctl init: logstore password created (secrets/logstore_password)",     // L1-M8-I12 §6.3
 		"hostctl init: logstore delete key created (secrets/logstore_delete_key)", // L1-M9-B28 D4
 		"hostctl init: logstore disk limit -retention.maxDiskSpaceUsageBytes=5368709120",
 		"hostctl init: metricstore password created (secrets/metricstore_password)",     // L2-M1-I01 §6.3
 		"hostctl init: metricstore delete key created (secrets/metricstore_delete_key)", // L2-M1-I01 §6.3
 		"hostctl init: metricstore floor -storage.minFreeDiskSpaceBytes=1073741824",
-		"hostctl init: sre-agent shared secret created (secrets/sre_agent_shared_secret)") // L2-M3-S08 D3
+		"hostctl init: sre-agent shared secret created (secrets/sre_agent_shared_secret)", // L2-M3-S08 D3
+		"hostctl init: issuer shared secret created (secrets/issuer_shared_secret)")       // L2-M5-I08 §6.5
 	if got := strings.Split(strings.TrimSuffix(out, "\n"), "\n"); !slices.Equal(got, wantOut) {
 		t.Errorf("stdout %q; want %q", got, wantOut)
 	}
@@ -160,11 +163,18 @@ func TestInitIsIdempotent(t *testing.T) {
 	}
 }
 
-// plantRevocation re-signs app.jwt with a revocation of key (default: a fresh user key) and, when
-// shrink, a 1 GiB disk limit, in a later second, as I09 does; it returns the key and the new iat.
+// plantRevocation is plantRevocationAs signed by operator.nk.
 func plantRevocation(t *testing.T, state string, shrink bool, key ...string) (string, int64) {
 	t.Helper()
-	opKP, err := nkeys.FromSeed(bytes.TrimSpace(stateFile(t, state, "operator/operator.nk")))
+	return plantRevocationAs(t, state, filepath.Join(state, "operator", "operator.nk"), shrink, key...)
+}
+
+// plantRevocationAs re-signs app.jwt with the operator key in seedPath, with a revocation of key (default: a
+// fresh user key) and, when shrink, a 1 GiB disk limit, in a later second, as I09 does; it returns the key
+// and the new iat.
+func plantRevocationAs(t *testing.T, state, seedPath string, shrink bool, key ...string) (string, int64) {
+	t.Helper()
+	opKP, err := nkeys.FromSeed(bytes.TrimSpace(readFile(t, seedPath)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -366,6 +376,20 @@ func TestInitRefusesInconsistentState(t *testing.T) {
 		{"foreign_user_creds", "creds/backend.creds", func(t *testing.T, state string) {
 			foreign := readFile(t, natstest.NewOperator(t).Creds(t, "backend", nil))
 			if err := os.WriteFile(filepath.Join(state, "creds", "backend.creds"), foreign, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"signing_key_of_an_account", "issuer/operator-signing.nk", func(t *testing.T, state string) { // L2-M5-I08 T3
+			if err := os.WriteFile(filepath.Join(state, "issuer", "operator-signing.nk"), stateFile(t, state, "operator/app.nk"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"foreign_system_user", "issuer/system.creds", func(t *testing.T, state string) { // L2-M5-I08 T3
+			foreign := filepath.Join(t.TempDir(), "other")
+			t.Setenv("HOSTCTL_STATE_DIR", foreign)
+			mustRun(t, initArgs(permsFile())...)
+			t.Setenv("HOSTCTL_STATE_DIR", "")
+			if err := os.WriteFile(filepath.Join(state, "issuer", "system.creds"), stateFile(t, foreign, "issuer/system.creds"), 0o600); err != nil {
 				t.Fatal(err)
 			}
 		}},

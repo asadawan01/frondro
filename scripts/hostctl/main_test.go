@@ -18,7 +18,7 @@ import (
 )
 
 // The state-directory contract (spec §6.3), written out rather than taken from the constants.
-var layout = []string{"", "pki/", "pki/ca.crt", "pki/ca.key", "pki/server.crt", "pki/server.key"}
+var layout = []string{"", "pki/", "pki/ca.crt", "pki/ca.key", "pki/enroll.crt", "pki/enroll.key", "pki/server.crt", "pki/server.key"}
 
 // setup gives each test a fresh cwd, every hostctl key unset, and TMP/TEMP/TMPDIR (G3) pointing at a
 // directory that does not exist, so any os.TempDir write fails the run instead of passing
@@ -221,7 +221,7 @@ func TestPKIOwnerOnlyModes(t *testing.T) {
 	root := setup(t)
 	state := filepath.Join(root, ".hostctl")
 	want := map[string]fs.FileMode{"": 0o700, "pki": 0o700, "pki/ca.key": 0o600, "pki/server.key": 0o600,
-		"pki/ca.crt": 0o644, "pki/server.crt": 0o644}
+		"pki/ca.crt": 0o644, "pki/server.crt": 0o644, "pki/enroll.crt": 0o644, "pki/enroll.key": 0o644} // the key: L2-M5-I08 D10
 	check := func(when string) {
 		for rel, mode := range want {
 			info, err := os.Stat(filepath.Join(state, rel))

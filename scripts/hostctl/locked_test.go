@@ -72,7 +72,7 @@ func TestLockedStateGivesUp(t *testing.T) {
 	lockLimit = 200 * time.Millisecond
 	t.Cleanup(func() { lockLimit = limit })
 	changing := [][]string{initArgs(permsFile()), addArgs("host_04"), {"remove", "-env-file=", "-server", closedURL(t), "host_02"},
-		{"rotate", "-env-file=", "host_02"}}
+		{"rotate", "-env-file=", "host_02"}, {"rollback", "-env-file="}}
 	owner := filepath.Join(state, "shared", ".lock.owner")
 	plant := func(t *testing.T) {
 		if err := os.WriteFile(owner, []byte("issuer 00000000-0000-4000-8000-000000000000"), 0o600); err != nil {

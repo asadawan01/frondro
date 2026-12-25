@@ -4,8 +4,8 @@
 // service can use too (spec L2-M5-I07). hostctl never imports os/exec: it shells out to nothing, and it
 // connects only for remove (when it has an identity to revoke) and rotate -finish, which
 // push APP to the server as an in-memory SYS user over tls:// (spec L1-M1-I04 D14; spec L1-M1-I05
-// D6, D12; spec L1-M3-I09 D9, D11). init, add, pki, check, bundle, pack and plain rotate connect
-// to nothing.
+// D6, D12; spec L1-M3-I09 D9, D11). init, add, pki, check, bundle, pack, rollback and plain rotate
+// connect to nothing.
 //
 // Usage:
 //
@@ -14,7 +14,8 @@
 //
 // Subcommands (the dispatch table below; `hostctl help` lists them):
 //
-//	init   create the operator, accounts, agent signing key and service users once; converge them
+//	init   create the operator, accounts, agent signing key and service users once; converge them; make
+//	       the issuer service's signing key, system user and shared secret once (spec L2-M5-I08)
 //	add    mint agent-<host_id> and register the host (-exist-ok for idempotent bootstraps)
 //	remove revoke agent-<host_id>, push APP, delete its .creds and registry entry (never the last host)
 //	rotate mint a new agent-<host_id> beside the old one; -finish revokes the old one and pushes APP
@@ -23,7 +24,11 @@
 //	       and README (`make agent-bundle` adds the image; spec L1-M3-I10)
 //	pack   write <state>/upgrade/<version>/ for every host: the agent unit and README-upgrade.md
 //	       (`make agent-upgrade-pack` adds the image; spec L2-M4-I06)
-//	pki    create the dev CA once and (re)issue the NATS server certificate (`make pki`)
+//	pki    create the dev CA once and (re)issue the NATS server certificate and the enrollment
+//	       listener's, whose key a reissue keeps (`make pki`)
+//	rollback
+//	       prepare the identity state for an earlier release: re-sign APP with operator.nk and move
+//	       app.jwt and the rotation records back to operator/ (spec L2-M5-I08 §6.6)
 //
 // State directory layout (spec L1-M1-I04 §6.3, spec L1-M1-I05 §6.2; modes are enforced where the
 // OS has them):
@@ -34,9 +39,21 @@
 //	<state>/pki/ca.key                0600  the CA private key: hostctl only, never mounted
 //	<state>/pki/server.crt            0644  the NATS server certificate (leaf only)
 //	<state>/pki/server.key            0600  the NATS server private key: the nats service only
+//	<state>/pki/enroll.crt            0644  the enrollment listener's certificate (leaf only): one name, and
+//	                                        none under which NATS is reached (spec L2-M5-I08 D9)
+//	<state>/pki/enroll.key            0644  its private key, never replaced: install commands pin it; for the
+//	                                        nonroot backend (D-90), the 0700 directory guards it
 //	<state>/operator/                 0700  hostctl only, never mounted
 //	<state>/operator/{operator,sys,app,agent-signer}.nk, {operator,sys}.jwt
-//	                                  0600  every seed, and the operator and SYS JWTs
+//	                                  0600  the operator, account and agent signing seeds, and the
+//	                                        operator and SYS JWTs
+//	<state>/issuer/                   0700  never operator.nk: made for the issuer to mount (spec L2-M5-I08 §6.1)
+//	<state>/issuer/operator-signing.nk
+//	                                  0600  the operator signing key's seed, which operator.jwt lists: it can
+//	                                        sign account JWTs; deleted, init makes a new one and the old key
+//	                                        loses trust
+//	<state>/issuer/system.creds       0600  the issuer's system-account user: push an account JWT, read APP's
+//	                                        claims, nothing else
 //	<state>/shared/                   0700  no seed, ever: made for the issuer to mount (spec L2-M5-I07 §6.1)
 //	<state>/shared/app.jwt            0600  the stored APP JWT, which holds the revocations
 //	<state>/shared/rotating/agent-<id>.jwt
@@ -64,6 +81,9 @@
 //	<state>/secrets/sre_agent_shared_secret
 //	                                  0644  the web <-> sre-agent gRPC shared secret, minted once by init:
 //	                                        bound into sre-agent and web only (spec L2-M3-S08 D3)
+//	<state>/secrets/issuer_shared_secret
+//	                                  0644  the backend <-> issuer shared secret, minted once by init
+//	                                        (spec L2-M5-I08 §6.1)
 //	<state>/registry/                0755  no secret, ever (tracker S7)
 //	<state>/registry/persistence.json 0644  the host registry the backend reads
 //	<state>/bundles/                  0700  one directory per bundled host (tracker S4; spec L1-M3-I10)
@@ -73,10 +93,11 @@
 //	<state>/upgrade/<version>/        0700  docker-compose.yml, README-upgrade.md (0644 each); agent-image.tar
 //	                                        from make agent-upgrade-pack; no secret
 //
-// init, add, remove and rotate change the identity state under one lock, so they wait for each other, for
-// at most 30 s. The first of them on a state that an earlier release wrote moves app.jwt and the rotation
-// records from operator/ to shared/, unchanged. check and bundle take no lock, read either layout and
-// never write the identity state; pki, pack and bundle write only outside it.
+// init, add, remove, rotate and rollback change the identity state under one lock, so they wait for each
+// other, for at most 30 s. The first init, add, remove or rotate on a state that an earlier release wrote, or
+// that rollback prepared, moves app.jwt and the rotation records from operator/ to shared/, unchanged.
+// check and bundle take no lock, read either layout and never write the identity state; pki, pack and bundle
+// write only outside it.
 //
 // Inputs: HOSTCTL_STATE_DIR (default .hostctl), NATS_TLS_SERVER_NAMES and, for pki, bundle and the
 // default -server of remove and rotate -finish (tls://<NATS_PUBLISH_ADDR>:4222, CA <state>/pki/ca.crt),
@@ -95,8 +116,9 @@
 // env, then -env-file) and refuses a dev-only- value in any of the four while PUBLISH_ADDR is not
 // loopback, naming the keys, never a value (spec L2-M4-I04 D1-D4).
 //
-// Exit 0 = done (created, kept, updated, added, removed, rotated, reissued, bundled or consistent);
-// 1 = runtime failure or refusal (I/O, the state stayed locked, an unusable CA, an inconsistent operator state, a duplicate,
+// Exit 0 = done (created, kept, updated, added, removed, rotated, reissued, bundled, rolled back or consistent);
+// 1 = runtime failure or refusal (I/O, the state stayed locked, an unusable CA,
+// enrollment or signing key, an inconsistent operator state, a duplicate,
 // unknown, unregistered or last host, a missing registry, identity or PKI file, an unverifiable or
 // revoked identity or rotation record, a rotation pending or absent, a publish address not on the
 // server certificate, a dial, TLS or auth failure, no responder, a reply other than code 200, a
@@ -160,6 +182,7 @@ var subcommands = []subcommand{
 	{name: "bundle", summary: bundleSummary, run: runBundle},
 	{name: "pack", summary: packSummary, run: runPack},
 	{name: "pki", summary: pkiSummary, run: runPKI},
+	{name: "rollback", summary: rollbackSummary, run: runRollback},
 }
 
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
@@ -188,7 +211,7 @@ func usage(w io.Writer) {
 	var b strings.Builder
 	b.WriteString("Usage:\n  hostctl <subcommand> [flags]\n  hostctl help | -h | --help\n\nSubcommands:\n")
 	for _, sc := range subcommands {
-		fmt.Fprintf(&b, "  %-6s %s\n", sc.name, sc.summary)
+		fmt.Fprintf(&b, "  %-8s %s\n", sc.name, sc.summary)
 	}
 	b.WriteString("\nRun 'hostctl <subcommand> -h' for its flags.\n")
 	_, _ = io.WriteString(w, b.String())
