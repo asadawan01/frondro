@@ -4,7 +4,7 @@
 //
 // It imports the standard library only. It must never import packages/subjects, whose internal
 // tests import this package (an import cycle), nor github.com/nats-io/jwt/v2, which stays in
-// hostctl and tests (L1_DESIGN.md §5.1). It checks the file's shape, never what a subject
+// hostctl, internal/identitystate and tests (L1_DESIGN.md §5.1). It checks the file's shape, never what a subject
 // means: host scope is the gate's job (scripts/check-agent-grants).
 package natsgrants
 

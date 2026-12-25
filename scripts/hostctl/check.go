@@ -5,11 +5,10 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"io/fs"
-	"os"
-	"path/filepath"
+	"path"
 	"strings"
 
+	"github.com/asadawan01/frondro/internal/identitystate"
 	"github.com/asadawan01/frondro/internal/natsgrants"
 )
 
@@ -25,9 +24,11 @@ const (
 )
 
 // runCheck is `hostctl check` (spec §6.4, D3, D12): offline, it cross-checks the registry hosts,
-// creds/agent-*.creds, operator/rotating/agent-*.jwt and APP's revocations. Each registered host
-// must have exactly one live identity and each identity a registered host; a pending rotation is
-// an inconsistency until -finish. Service .creds and dot-files are not identities of a host.
+// creds/agent-*.creds, the public records of hosts that hold their own key, the rotation records and
+// APP's revocations. Each registered host must have exactly one live identity and each identity a
+// registered host; a pending rotation is an inconsistency until -finish. Service .creds and dot-files are
+// not identities of a host. It takes no lock and changes nothing, so it also works while another command
+// holds the lock or a crash left it, but beside a running change it may see a half-done state.
 func runCheck(args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("hostctl check", flag.ContinueOnError)
 	flags.SetOutput(stderr)
@@ -58,15 +59,11 @@ func runCheck(args []string, stdout, stderr io.Writer) int {
 		return fail(2, err)
 	}
 
-	opDir := filepath.Join(state, operatorDirName)
-	st, present, err := loadOperatorState(opDir)
+	op, err := loadOperator(state)
 	if err != nil {
 		return fail(1, err)
 	}
-	if !present {
-		return fail(1, fmt.Errorf("no operator in %s: run hostctl init first", opDir))
-	}
-	doc, err := readRegistryFile(state)
+	doc, err := identitystate.ReadRegistry(state)
 	if err != nil {
 		return fail(1, err)
 	}
@@ -80,73 +77,100 @@ func runCheck(args []string, stdout, stderr io.Writer) int {
 
 	current := map[string]string{} // registered host -> its identity's key, when it verifies
 	for _, h := range doc.Hosts {
-		id, err := loadHostIdentity(state, st, h.HostID)
+		ids, err := identitiesOf(state, op, h.HostID)
 		switch {
 		case err != nil:
 			report("host "+h.HostID, kindBadIdentity, err.Error())
-		case id == nil:
+		case ids.Conflict != nil:
+			report("host "+h.HostID, kindBadIdentity, ids.Conflict.Error())
+		case ids.Current == nil:
 			report("host "+h.HostID, kindNoIdentity, fmt.Sprintf("no %s: run hostctl add -exist-ok %s, or hostctl remove %s",
-				credsRel(h.HostID), h.HostID, h.HostID))
-		case st.app.IsClaimRevoked(id.claims):
-			current[h.HostID] = id.pub
-			report("host "+h.HostID, kindRevokedIdentity, fmt.Sprintf("identity %s (%s) is revoked in %s/%s: run hostctl remove %s",
-				id.pub, id.rel, operatorDirName, appJWTFile, h.HostID))
+				identitystate.CredsRel(h.HostID), h.HostID, h.HostID))
+		case op.Revoked(ids.Current):
+			current[h.HostID] = ids.Current.Pub
+			report("host "+h.HostID, kindRevokedIdentity, fmt.Sprintf("identity %s (%s) is revoked in %s: run hostctl remove %s",
+				ids.Current.Pub, ids.Current.Rel, op.AppFile(), h.HostID))
 		default:
-			current[h.HostID] = id.pub
-			out.line("host %s ok: identity %s (%s)", h.HostID, id.pub, id.rel)
+			current[h.HostID] = ids.Current.Pub
+			out.line("host %s ok: identity %s (%s)", h.HostID, ids.Current.Pub, ids.Current.Rel)
 		}
 	}
-	registered := func(hostID string) bool { return doc.hasHost(hostID) }
 
-	creds, err := listEntries(filepath.Join(state, credsDirName))
+	names, err := identitystate.List(identitystate.Path(state, identitystate.CredsDir))
 	if err != nil {
 		return fail(1, err)
 	}
-	for _, name := range creds {
+	orphans := map[string]bool{} // unregistered hosts already reported
+	orphan := func(hostID string, id *identitystate.HostIdentity, err error) {
+		if err == nil && id == nil || orphans[hostID] { // deleted since it was listed, or reported from its .creds
+			return
+		}
+		orphans[hostID] = true
+		if err != nil {
+			report("host "+hostID, kindNoHost, fmt.Sprintf("host %s is not registered and its identity does not verify (%v): delete it by hand", hostID, err))
+			return
+		}
+		verb := "live"
+		if op.Revoked(id) {
+			verb = "revoked"
+		}
+		report("host "+hostID, kindNoHost, fmt.Sprintf("host %s is not registered; identity %s (%s) is %s: run hostctl remove %s", hostID, id.Pub, id.Rel, verb, hostID))
+	}
+	for _, name := range names {
 		hostID, ok := hostFileID(name, ".creds")
 		switch {
-		case !strings.HasPrefix(name, agentNamePrefix) || (ok && registered(hostID)):
+		case !strings.HasPrefix(name, identitystate.AgentPrefix) || (ok && doc.HasHost(hostID)):
 			continue // a service user's .creds, or a registered host's, reported above
 		case !ok:
-			report("identity "+credsDirName+"/"+name, kindNoHost, "not named agent-<host_id>.creds for a valid host id: delete it by hand")
+			report("identity "+identitystate.CredsDir+"/"+name, kindNoHost, "not named agent-<host_id>.creds for a valid host id: delete it by hand")
 			continue
 		}
-		id, err := loadHostIdentity(state, st, hostID)
-		switch {
-		case err != nil:
-			report("host "+hostID, kindNoHost, fmt.Sprintf("host %s is not registered and its identity does not verify (%v): delete it by hand", hostID, err))
-		case st.app.IsClaimRevoked(id.claims):
-			report("host "+hostID, kindNoHost, fmt.Sprintf("host %s is not registered; identity %s (%s) is revoked: run hostctl remove %s", hostID, id.pub, id.rel, hostID))
-		default:
-			report("host "+hostID, kindNoHost, fmt.Sprintf("host %s is not registered; identity %s (%s) is live: run hostctl remove %s", hostID, id.pub, id.rel, hostID))
-		}
+		id, err := identitystate.LoadCreds(state, op, hostID)
+		orphan(hostID, id, err)
 	}
-
-	records, err := listEntries(filepath.Join(opDir, rotatingDirName))
+	enrolled, err := identitystate.EnrolledRecords(state)
 	if err != nil {
 		return fail(1, err)
 	}
-	for _, name := range records {
-		rel := operatorDirName + "/" + rotatingDirName + "/" + name
-		hostID, ok := hostFileID(name, ".jwt")
+	for _, rel := range enrolled {
+		hostID, ok := hostFileID(path.Base(rel), ".jwt")
+		switch {
+		case ok && doc.HasHost(hostID):
+			continue // reported above
+		case !ok:
+			report("identity "+rel, kindNoHost, "not named agent-<host_id>.jwt for a valid host id: delete it by hand")
+			continue
+		}
+		id, err := identitystate.LoadEnrolled(state, op, hostID)
+		orphan(hostID, id, err)
+	}
+
+	records, err := identitystate.RotationRecords(state)
+	if err != nil {
+		return fail(1, err)
+	}
+	for _, rel := range records {
+		hostID, ok := hostFileID(path.Base(rel), ".jwt")
 		if !ok {
 			report("record "+rel, kindRotationPending, "not named agent-<host_id>.jwt for a valid host id: delete it by hand")
 			continue
 		}
-		rot, err := loadRotation(state, st, hostID)
+		rot, err := identitystate.LoadRotation(state, op, hostID)
 		var reason string
 		switch {
 		case err != nil:
 			reason = err.Error() + ": delete it by hand"
-		case !registered(hostID):
-			reason = fmt.Sprintf("host %s is not registered; previous identity %s: run hostctl remove %s", hostID, rot.pub, hostID)
-		case st.app.IsClaimRevoked(rot.claims):
-			reason = fmt.Sprintf("previous identity %s is revoked but the rotation did not finish: re-run hostctl rotate -finish %s", rot.pub, hostID)
-		case current[hostID] == rot.pub:
-			reason = fmt.Sprintf("the first step did not complete (%s holds the current identity): re-run hostctl rotate %s", rel, hostID)
+		case rot == nil:
+			continue // finished since it was listed
+		case !doc.HasHost(hostID):
+			reason = fmt.Sprintf("host %s is not registered; previous identity %s: run hostctl remove %s", hostID, rot.Pub, hostID)
+		case op.Revoked(rot):
+			reason = fmt.Sprintf("previous identity %s is revoked but the rotation did not finish: re-run hostctl rotate -finish %s", rot.Pub, hostID)
+		case current[hostID] == rot.Pub:
+			reason = fmt.Sprintf("the first step did not complete (%s holds the current identity): re-run hostctl rotate %s", rot.Rel, hostID)
 		default:
 			reason = fmt.Sprintf("host %s has two live identities (previous %s): install the new bundle, then run hostctl rotate -finish %s",
-				hostID, rot.pub, hostID)
+				hostID, rot.Pub, hostID)
 		}
 		report("host "+hostID, kindRotationPending, reason)
 	}
@@ -162,28 +186,27 @@ func runCheck(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// listEntries is dir's entry names, dot-files (writeAtomic's temp files) skipped; a missing dir is
-// empty.
-func listEntries(dir string) ([]string, error) {
-	entries, err := os.ReadDir(dir)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
+// identitiesOf is hostID's identities for check. A rotation record that does not verify is reported from
+// its own listing, so here it only joins nothing.
+func identitiesOf(state string, op *identitystate.Operator, hostID string) (*identitystate.HostIdentities, error) {
+	creds, err := identitystate.LoadCreds(state, op, hostID)
 	if err != nil {
-		return nil, fmt.Errorf("listing %s: %w", dir, err)
+		return nil, err
 	}
-	var names []string
-	for _, e := range entries {
-		if !strings.HasPrefix(e.Name(), ".") {
-			names = append(names, e.Name())
-		}
+	enrolled, err := identitystate.LoadEnrolled(state, op, hostID)
+	if err != nil {
+		return nil, err
 	}
-	return names, nil
+	rotation, err := identitystate.LoadRotation(state, op, hostID)
+	if err != nil {
+		rotation = nil
+	}
+	return identitystate.Resolve(hostID, creds, enrolled, rotation), nil
 }
 
 // hostFileID is <id> from agent-<id><ext>, when <id> is a valid host id.
 func hostFileID(name, ext string) (string, bool) {
-	rest, ok := strings.CutPrefix(name, agentNamePrefix)
+	rest, ok := strings.CutPrefix(name, identitystate.AgentPrefix)
 	if !ok {
 		return "", false
 	}

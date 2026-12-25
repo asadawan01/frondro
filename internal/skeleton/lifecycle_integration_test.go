@@ -293,7 +293,7 @@ func x09Heal(t *testing.T, s *liveStack, bin string) {
 		t.Errorf("x09 heal: %v", err)
 	}
 	_ = os.Remove(filepath.Join(s.stateDir, "bundles")) // only when empty: hostctl bundle created it
-	if _, err := os.Stat(filepath.Join(s.stateDir, "operator", "rotating", "agent-"+x09Rotated+".jwt")); err == nil {
+	if _, err := os.Stat(filepath.Join(s.stateDir, "shared", "rotating", "agent-"+x09Rotated+".jwt")); err == nil {
 		if err := recreateAgent02(t, s); err != nil {
 			t.Errorf("x09 heal: %v", err)
 		} else if out, code := s.hostctl(t, bin, "rotate", "-finish", x09Rotated); code != 0 {

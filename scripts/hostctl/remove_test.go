@@ -41,7 +41,7 @@ func TestRemoveClosesLiveConnectionAndRefusesReconnect(t *testing.T) {
 		t.Errorf("state paths %q; want %q (only agent-host_02.creds gone, no pusher file)", got, wantKeys)
 	}
 	for k, v := range after {
-		if changed := before[k] != v; changed && !slices.Contains([]string{"operator/app.jwt", "nats/operator.conf", "registry/persistence.json"}, k) {
+		if changed := before[k] != v; changed && !slices.Contains([]string{"shared/app.jwt", "nats/operator.conf", "registry/persistence.json"}, k) {
 			t.Errorf("%s changed", k)
 		}
 	}
@@ -49,7 +49,7 @@ func TestRemoveClosesLiveConnectionAndRefusesReconnect(t *testing.T) {
 	if !app.IsClaimRevoked(claims2) || len(app.Revocations) != 1 {
 		t.Errorf("app.jwt revocations %v; want exactly host_02's key %s", app.Revocations, claims2.Subject)
 	}
-	if preload := parseInclude(t, state)["resolver_preload"].(map[string]any)[app.Subject]; preload != strings.TrimSpace(after["operator/app.jwt"]) {
+	if preload := parseInclude(t, state)["resolver_preload"].(map[string]any)[app.Subject]; preload != strings.TrimSpace(after["shared/app.jwt"]) {
 		t.Error("the include's preload APP is not app.jwt")
 	}
 	if hosts := decodeStrict(t, readFile(t, registryPath(state))).Hosts; len(hosts) != 1 || hosts[0].HostID != "host_01" {

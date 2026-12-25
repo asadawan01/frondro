@@ -5,10 +5,8 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"io/fs"
-	"os"
-	"path/filepath"
 
+	"github.com/asadawan01/frondro/internal/identitystate"
 	"github.com/asadawan01/frondro/internal/natsgrants"
 )
 
@@ -47,7 +45,7 @@ func runRotate(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return fail(2, err)
 	}
-	var target pushTarget
+	var target identitystate.PushTarget
 	if *finish {
 		if target, err = resolvePushTarget(env, state, *server, *caFile); err != nil {
 			return fail(2, err)
@@ -55,95 +53,123 @@ func runRotate(args []string, stdout, stderr io.Writer) int {
 	}
 
 	// Every input is valid; nothing was created before this point.
-	hs, err := loadHostState(state, hostID)
-	if err != nil {
+	if err := needOperator(state); err != nil {
 		return fail(1, err)
 	}
-	switch {
-	case !hs.registered:
-		return fail(1, fmt.Errorf("host %s is not registered: run hostctl add %s first", hostID, hostID))
-	case hs.ident == nil:
-		return fail(1, fmt.Errorf("host %s has no identity (%s): run hostctl check", hostID, credsRel(hostID)))
-	case hs.st.app.IsClaimRevoked(hs.ident.claims):
-		return fail(1, fmt.Errorf("host %s identity %s is revoked in %s/%s: run hostctl check", hostID, hs.ident.pub, operatorDirName, appJWTFile))
-	}
-	out := &audit{w: stdout, sub: "rotate"}
-	if *finish {
-		err = finishRotation(state, hs, target, out, hostID)
-	} else {
-		err = beginRotation(state, hs, out, hostID)
-	}
-	if err == nil {
-		err = out.failed()
-	}
-	if err != nil {
-		return fail(1, err)
-	}
-	return 0
+	return withSession("rotate", state, stderr, func(s *identitystate.Session) int {
+		out := &audit{w: stdout, sub: "rotate"}
+		hs, err := openHost(s, state, hostID, out)
+		if err == nil {
+			err = rotatable(hs, hostID)
+		}
+		switch {
+		case err != nil:
+		case *finish:
+			err = finishRotation(s, state, hs, target, out, hostID)
+		default:
+			err = beginRotation(s, state, hs, out, hostID)
+		}
+		if err == nil {
+			err = out.failed()
+		}
+		if err != nil {
+			return fail(1, err)
+		}
+		return 0
+	})
 }
 
-// beginRotation is §6.3 `rotate <id>`: record I's JWT as T, then mint a fresh I. A record equal to
-// I is an interrupted first step and resumes at the mint; any other record is a pending rotation.
-func beginRotation(state string, hs *hostState, out *audit, hostID string) error {
-	rel := rotationRel(hostID)
-	if hs.rot != nil && hs.rot.pub != hs.ident.pub {
+// rotatable refuses a host without exactly one live identity to rotate.
+func rotatable(hs *hostState, hostID string) error {
+	switch {
+	case !hs.registered:
+		return fmt.Errorf("host %s is not registered: run hostctl add %s first", hostID, hostID)
+	case hs.ids.Conflict != nil:
+		return hs.ids.Conflict
+	case hs.ids.Current == nil:
+		return fmt.Errorf("host %s has no identity (%s): run hostctl check", hostID, identitystate.CredsRel(hostID))
+	case hs.op.Revoked(hs.ids.Current):
+		return fmt.Errorf("host %s identity %s is revoked in %s: run hostctl check", hostID, hs.ids.Current.Pub, hs.op.AppFile())
+	}
+	return nil
+}
+
+// beginRotation is `rotate <id>`: record the current identity's JWT, then mint a fresh .creds. A record
+// equal to the current identity is an interrupted first step and resumes at the mint; any other record is
+// a pending rotation. A host that holds its own key becomes a bundle host: its public record is deleted
+// last, so a stop at any point is a state that rotate or -finish completes (spec L2-M5-I07 §6.6).
+func beginRotation(s *identitystate.Session, state string, hs *hostState, out *audit, hostID string) error {
+	current, rot := hs.ids.Current, hs.ids.Rotation
+	if rot != nil && rot.Pub != current.Pub {
 		return fmt.Errorf("a rotation of %s is pending: install the new bundle, then run hostctl rotate -finish %s", hostID, hostID)
 	}
 	out.line("state directory %s", state)
 	verb := "recorded"
-	if hs.rot == nil {
-		dir := filepath.Dir(statePath(state, rel))
-		err := ensureDir(dir)
-		if err == nil {
-			err = writeAtomic(dir, filepath.Base(rel), []byte(hs.ident.token+"\n"), secretMode)
-		}
-		if err == nil {
-			err = chmodIfExists(statePath(state, rel), secretMode)
-		}
-		if err != nil {
+	if rot != nil {
+		verb = "already recorded"
+	} else if err := s.SaveRotation(hostID, current); err != nil {
+		return err
+	}
+	out.line("host %s rotation %s: previous identity %s (%s)", hostID, verb, current.Pub, identitystate.RotationRel(hostID))
+	creds, err := hs.op.MintAgent(hostID)
+	if err != nil {
+		return err
+	}
+	pub, err := s.SaveCreds(hs.op, hostID, creds)
+	if err != nil {
+		return err
+	}
+	out.line("host %s identity %s minted (%s)", hostID, pub, identitystate.CredsRel(hostID))
+	also := ""
+	if current == hs.ids.Enrolled {
+		if err := deleteEnrolled(s, out, hostID); err != nil {
 			return err
 		}
-	} else {
-		verb = "already recorded"
+		also = " and no longer holds its own key"
 	}
-	out.line("host %s rotation %s: previous identity %s (%s)", hostID, verb, hs.ident.pub, rel)
-	creds, err := mintAgent(hs.st, hostID)
-	if err != nil {
-		return err
-	}
-	uc, _, err := readCreds(creds)
-	if err != nil {
-		return fmt.Errorf("the new identity of %s: %w", hostID, err)
-	}
-	if err := writeAtomic(filepath.Join(state, credsDirName), filepath.Base(hs.ident.rel), creds, publicMode); err != nil {
-		return err
-	}
-	if err := chmodIfExists(statePath(state, hs.ident.rel), publicMode); err != nil {
-		return err
-	}
-	out.line("host %s identity %s minted (%s)", hostID, uc.Subject, hs.ident.rel)
-	out.line("host %s has two live identities: install the new bundle, then run hostctl rotate -finish %s", hostID, hostID)
+	out.line("host %s has two live identities%s: install the new bundle, then run hostctl rotate -finish %s", hostID, also, hostID)
 	return nil
 }
 
-// finishRotation is §6.3 `rotate -finish <id>`: dial, revoke T if not yet revoked, persist, push,
-// then delete T. I is never revoked here: a fresh key per mint means T's revocation cannot reach it
-// (D16).
-func finishRotation(state string, hs *hostState, target pushTarget, out *audit, hostID string) error {
-	switch {
-	case hs.rot == nil:
-		return fmt.Errorf("no rotation of %s pending (%s): run hostctl rotate %s first", hostID, rotationRel(hostID), hostID)
-	case hs.rot.pub == hs.ident.pub:
-		return fmt.Errorf("the first step did not complete (%s holds the current identity): re-run hostctl rotate %s", hs.rot.rel, hostID)
-	}
-	out.line("state directory %s", state)
-	if err := revokeAndPush(state, hs.st, target, out, "host "+hostID+" previous identity", "rotate -finish "+hostID, hs.rot); err != nil {
+func deleteEnrolled(s *identitystate.Session, out *audit, hostID string) error {
+	rel := identitystate.EnrolledRel(hostID)
+	if err := s.Delete(rel); err != nil {
 		return err
 	}
-	if err := os.Remove(statePath(state, hs.rot.rel)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("deleting %s: %w", hs.rot.rel, err)
+	out.line("host %s enrolled record deleted (%s)", hostID, rel)
+	return nil
+}
+
+// finishRotation is `rotate -finish <id>`: dial, revoke the recorded identity if not yet revoked, save,
+// push, then delete what the rotation leaves behind. The current identity is never revoked here: a fresh
+// key per mint means the old key's revocation cannot reach it (spec L1-M3-I09 D16).
+func finishRotation(s *identitystate.Session, state string, hs *hostState, target identitystate.PushTarget, out *audit, hostID string) error {
+	current, rot := hs.ids.Current, hs.ids.Rotation
+	switch {
+	case rot == nil:
+		return fmt.Errorf("no rotation of %s pending (%s): run hostctl rotate %s first", hostID, identitystate.RotationRel(hostID), hostID)
+	case rot.Pub == current.Pub:
+		return fmt.Errorf("the first step did not complete (%s holds the current identity): re-run hostctl rotate %s", rot.Rel, hostID)
 	}
-	out.line("host %s rotation record deleted (%s)", hostID, hs.rot.rel)
-	out.line("host %s rotation finished: identity %s is its only live identity", hostID, hs.ident.pub)
+	out.line("state directory %s", state)
+	if err := s.RevokeAndPush(hs.op, target, out.line, "host "+hostID+" previous identity", "rotate -finish "+hostID, rot); err != nil {
+		return err
+	}
+	// The leftover goes first: without the rotation record the two files would be a conflict.
+	if left := hs.ids.Leftover; left != nil && left == hs.ids.Enrolled {
+		if err := deleteEnrolled(s, out, hostID); err != nil {
+			return err
+		}
+	} else if left != nil {
+		if err := s.Delete(left.Rel); err != nil {
+			return err
+		}
+		out.line("host %s identity %s deleted (%s)", hostID, left.Pub, left.Rel)
+	}
+	if err := s.Delete(rot.Rel); err != nil {
+		return err
+	}
+	out.line("host %s rotation record deleted (%s)", hostID, rot.Rel)
+	out.line("host %s rotation finished: identity %s is its only live identity", hostID, current.Pub)
 	return nil
 }

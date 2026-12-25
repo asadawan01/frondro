@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -16,6 +15,7 @@ import (
 
 	"github.com/nats-io/jwt/v2"
 
+	"github.com/asadawan01/frondro/internal/identitystate"
 	"github.com/asadawan01/frondro/internal/natsgrants"
 )
 
@@ -28,14 +28,9 @@ const (
 	sreAgentSharedSecretRel  = secretsDirName + "/" + sreAgentSharedSecretName
 )
 
-// userPlan is one permissions.json user's outcome: created, kept or updated; creds is nil when kept.
-type userPlan struct {
-	name, verb string
-	creds      []byte
-}
-
 // runInit is `hostctl init` (spec §6.6): validate every input, verify or create the operator
-// state in memory, plan the convergence, then write only what changed. A key is never replaced.
+// state in memory, plan the convergence, then write only what changed, all
+// under the state's lock. A key is never replaced.
 func runInit(args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("hostctl init", flag.ContinueOnError)
 	flags.SetOutput(stderr)
@@ -107,186 +102,145 @@ func runInit(args []string, stdout, stderr io.Writer) int {
 		return fail(2, err)
 	}
 
-	// Every input is valid; nothing was created before this point, and nothing is until the plan
-	// is complete (§6.6 steps 2-5).
-	opDir := filepath.Join(state, operatorDirName)
-	credsDir := filepath.Join(state, credsDirName)
-	natsDir := filepath.Join(state, natsDirName)
-	secretsDir := filepath.Join(state, secretsDirName)
-	st, present, err := loadOperatorState(opDir)
-	if err != nil {
-		return fail(1, err)
-	}
-	if !present {
-		if st, err = newOperatorState(grants, limits); err != nil {
+	// Every input is valid; nothing was created before this point.
+	return withSession("init", state, stderr, func(s *identitystate.Session) int {
+		if err := convergeState(s, state, grants, limits, store, metrics, stdout); err != nil {
 			return fail(1, err)
 		}
-	}
-	users, err := planUsers(credsDir, st, grants)
+		return 0
+	})
+}
+
+// convergeState is init under the lock: it verifies or creates the operator in memory, finishes an older
+// release's move, plans everything, and only then writes what changed (§6.6 steps 2-5).
+func convergeState(s *identitystate.Session, state string, grants natsgrants.File, limits jwt.JetStreamLimits,
+	store logstoreSettings, metrics metricstoreSettings, stdout io.Writer) error {
+	out := &audit{w: stdout, sub: "init"}
+	op, present, err := openOperator(s, state, out)
 	if err != nil {
-		return fail(1, err)
+		return err
 	}
-	opVerb, appVerb := "created", "created"
-	var appReasons []string
-	if present {
-		opVerb, appVerb = "kept", "kept"
-		scope := agentScope(grants, st.signerPub)
-		if appReasons = appDrift(st.app, scope, limits); len(appReasons) > 0 {
-			if _, err := reencodeAPP(st, func(c *jwt.AccountClaims) { applyDesiredApp(c, scope, limits) }); err != nil {
-				return fail(1, err)
-			}
-			appVerb = "updated (" + strings.Join(appReasons, ", ") + ")"
+	if !present {
+		if op, err = identitystate.NewOperator(grants, limits); err != nil {
+			return err
 		}
 	}
-	include := renderInclude(st)
-	oldInclude, _, err := readStateFile(filepath.Join(natsDir, includeName), natsDirName+"/"+includeName)
+	secretsDir := filepath.Join(state, secretsDirName)
+	users, err := op.PlanUsers(state, grants)
 	if err != nil {
-		return fail(1, err)
+		return err
 	}
-	includeChanged := !bytes.Equal(oldInclude, include)
+	opVerb, appVerb := "created", "created"
+	appChanged := false
+	if present {
+		opVerb, appVerb = "kept", "kept"
+		reasons, err := op.ConvergeApp(grants, limits)
+		if err != nil {
+			return err
+		}
+		if len(reasons) > 0 {
+			appChanged, appVerb = true, "updated ("+strings.Join(reasons, ", ")+")"
+		}
+	}
+	includeChanged, err := op.IncludeChanged(state)
+	if err != nil {
+		return err
+	}
 	passwordVerb, password, err := planSecret(secretsDir, logstorePasswordName, logstorePasswordRel)
 	if err != nil {
-		return fail(1, err)
+		return err
 	}
 	deleteKeyVerb, deleteKey, err := planSecret(secretsDir, logstoreDeleteKeyName, logstoreDeleteKeyRel) // spec L1-M9-B28 D4
 	if err != nil {
-		return fail(1, err)
+		return err
 	}
 	msPasswordVerb, msPassword, err := planSecret(secretsDir, metricstorePasswordName, metricstorePasswordRel) // spec L2-M1-I01 D9
 	if err != nil {
-		return fail(1, err)
+		return err
 	}
 	msDeleteKeyVerb, msDeleteKey, err := planSecret(secretsDir, metricstoreDeleteKeyName, metricstoreDeleteKeyRel)
 	if err != nil {
-		return fail(1, err)
+		return err
 	}
 	sharedVerb, shared, err := planSecret(secretsDir, sreAgentSharedSecretName, sreAgentSharedSecretRel) // L2-M3-S08 D3
 	if err != nil {
-		return fail(1, err)
+		return err
 	}
 
-	for _, dir := range []string{state, opDir, credsDir, natsDir, secretsDir} {
-		if err := ensureDir(dir); err != nil {
-			return fail(1, err)
+	for _, rel := range []string{"", identitystate.OperatorDir, identitystate.SharedDir, identitystate.CredsDir, identitystate.NATSDir, secretsDirName} {
+		if err := s.EnsureDir(rel, identitystate.DirMode); err != nil {
+			return err
 		}
 	}
 	switch {
 	case !present:
-		err = writeOperatorState(opDir, st)
-	case len(appReasons) > 0:
-		err = writeAtomic(opDir, appJWTFile, []byte(st.appJWT+"\n"), secretMode)
+		err = s.WriteOperator(op)
+	case appChanged:
+		err = s.WriteApp(op)
 	}
 	if err != nil {
-		return fail(1, err)
+		return err
 	}
 	for _, u := range users {
-		if u.creds != nil {
-			if err := writeAtomic(credsDir, u.name+".creds", u.creds, publicMode); err != nil {
-				return fail(1, err)
+		if u.Creds != nil {
+			if err := s.Write(userCredsRel(u.Name), u.Creds, identitystate.PublicMode); err != nil {
+				return err
 			}
 		}
 	}
 	if includeChanged {
-		if err := writeAtomic(natsDir, includeName, include, publicMode); err != nil {
-			return fail(1, err)
+		if err := s.WriteInclude(op); err != nil {
+			return err
 		}
 	}
-	if password != nil { // 0644: the nonroot (65532) archiver reads it through a single-file bind (D-90)
-		if err := writeAtomic(secretsDir, logstorePasswordName, password, publicMode); err != nil {
-			return fail(1, err)
-		}
-	}
-	if deleteKey != nil { // 0644 on the password's rule: the nonroot backend reads it through a single-file bind
-		if err := writeAtomic(secretsDir, logstoreDeleteKeyName, deleteKey, publicMode); err != nil {
-			return fail(1, err)
-		}
-	}
+	// 0644: nonroot (65532) containers read each through a single-file bind (D-90); the 0700 directory guards them.
 	for _, sec := range []struct {
-		name string
-		data []byte
-	}{{metricstorePasswordName, msPassword}, {metricstoreDeleteKeyName, msDeleteKey}} { // 0644: the nonroot writer reads them (D-90)
-		if sec.data != nil {
-			if err := writeAtomic(secretsDir, sec.name, sec.data, publicMode); err != nil {
-				return fail(1, err)
+		rel  string
+		mint []byte // nil: kept
+	}{{logstorePasswordRel, password}, {logstoreDeleteKeyRel, deleteKey}, {metricstorePasswordRel, msPassword},
+		{metricstoreDeleteKeyRel, msDeleteKey}, {sreAgentSharedSecretRel, shared}} {
+		if sec.mint != nil {
+			if err := s.Write(sec.rel, sec.mint, identitystate.PublicMode); err != nil {
+				return err
 			}
 		}
 	}
-	if shared != nil { // 0644: the nonroot (65532) sre-agent and web read it through single-file binds (D-90)
-		if err := writeAtomic(secretsDir, sreAgentSharedSecretName, shared, publicMode); err != nil {
-			return fail(1, err)
-		}
+	if err := s.ReassertModes(); err != nil { // modes are re-asserted even on a no-op run (D-88)
+		return err
 	}
-	for _, name := range operatorFiles { // modes are re-asserted even on a no-op run (D-88)
-		if err := chmodIfExists(filepath.Join(opDir, name), secretMode); err != nil {
-			return fail(1, err)
-		}
-	}
+	public := []string{identitystate.IncludeRel, logstorePasswordRel, logstoreDeleteKeyRel, metricstorePasswordRel,
+		metricstoreDeleteKeyRel, sreAgentSharedSecretRel}
 	for _, u := range users {
-		if err := chmodIfExists(filepath.Join(credsDir, u.name+".creds"), publicMode); err != nil {
-			return fail(1, err)
-		}
+		public = append(public, userCredsRel(u.Name))
 	}
-	for _, p := range []string{filepath.Join(natsDir, includeName), filepath.Join(secretsDir, logstorePasswordName),
-		filepath.Join(secretsDir, logstoreDeleteKeyName), filepath.Join(secretsDir, metricstorePasswordName),
-		filepath.Join(secretsDir, metricstoreDeleteKeyName), filepath.Join(secretsDir, sreAgentSharedSecretName)} {
-		if err := chmodIfExists(p, publicMode); err != nil {
-			return fail(1, err)
+	for _, rel := range public {
+		if err := s.Chmod(rel, identitystate.PublicMode); err != nil {
+			return err
 		}
 	}
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "hostctl init: state directory %s\n", state)
-	fmt.Fprintf(&b, "hostctl init: operator %s (%s/)\n", opVerb, operatorDirName)
+	fmt.Fprintf(&b, "hostctl init: operator %s (%s/)\n", opVerb, identitystate.OperatorDir)
 	fmt.Fprintf(&b, "hostctl init: account APP %s (JetStream disk %d MiB)\n", appVerb, ceilDiv(limits.DiskStorage, 1<<20))
 	for _, u := range users {
-		fmt.Fprintf(&b, "hostctl init: user %s %s (%s/%s.creds)\n", u.name, u.verb, credsDirName, u.name)
+		fmt.Fprintf(&b, "hostctl init: user %s %s (%s)\n", u.Name, u.Verb, userCredsRel(u.Name))
 	}
 	includeVerb := "kept"
 	if includeChanged {
 		includeVerb = "written"
 	}
-	fmt.Fprintf(&b, "hostctl init: server include %s (%s/%s)\n", includeVerb, natsDirName, includeName)
+	fmt.Fprintf(&b, "hostctl init: server include %s (%s)\n", includeVerb, identitystate.IncludeRel)
 	b.WriteString(logstoreLines(store, passwordVerb, deleteKeyVerb))
 	b.WriteString(metricstoreLines(metrics, msPasswordVerb, msDeleteKeyVerb))
 	fmt.Fprintf(&b, "hostctl init: sre-agent shared secret %s (%s)\n", sharedVerb, sreAgentSharedSecretRel)
 	if _, err := io.WriteString(stdout, b.String()); err != nil {
-		return fail(1, fmt.Errorf("writing to stdout: %w", err))
+		return fmt.Errorf("writing to stdout: %w", err)
 	}
-	return 0
+	return out.failed()
 }
 
-// planUsers verifies every existing plain-user .creds against APP and plans each user: created
-// when absent, updated (same key) when its grants drifted from the file, otherwise kept (D7).
-func planUsers(credsDir string, st *operatorState, f natsgrants.File) ([]userPlan, error) {
-	var plans []userPlan
-	for _, name := range f.UserNames() {
-		path := filepath.Join(credsDir, name+".creds")
-		rel := credsDirName + "/" + name + ".creds"
-		data, exists, err := readStateFile(path, rel)
-		if err != nil {
-			return nil, err
-		}
-		p := userPlan{name: name, verb: "kept"}
-		if !exists {
-			p.verb = "created"
-			p.creds, err = mintUser(st.appKP, name, f.Users[name])
-		} else {
-			uc, kp, verr := verifyUserCreds(data, st.appPub)
-			if verr != nil {
-				return nil, refuseCreds(path, rel, verr)
-			}
-			if userDrift(uc, f.Users[name]) {
-				p.verb = "updated"
-				p.creds, err = encodeUser(st.appKP, kp, name, f.Users[name])
-			}
-		}
-		if err != nil {
-			return nil, err
-		}
-		plans = append(plans, p)
-	}
-	return plans, nil
-}
+func userCredsRel(user string) string { return identitystate.CredsDir + "/" + user + ".creds" }
 
 var (
 	byteSize      = regexp.MustCompile(`^([0-9]+)(B|KB|MB|GB)$`)
@@ -376,6 +330,12 @@ func fileStoreLimit(path string) (int64, error) {
 		return 0, fmt.Errorf("%s max_file_store: %w", path, err)
 	}
 	return n, nil
+}
+
+// appLimits is APP's JetStream budget (spec L1-M2-I08 §6.3, D3): disk = the streams' max_bytes
+// total + jsHeadroom; memory, streams and consumers unlimited.
+func appLimits(total int64) jwt.JetStreamLimits {
+	return jwt.JetStreamLimits{DiskStorage: total + jsHeadroom, MemoryStorage: -1, Streams: -1, Consumer: -1}
 }
 
 // ceilDiv is n / unit rounded up, for n ≥ 0, without overflow.

@@ -36,17 +36,17 @@ func TestRotateTwoStep(t *testing.T) {
 	host01, oldConn := mustDialAgent(t, url, state, creds1), mustDialAgent(t, url, state, oldCreds)
 	oldClaims := credsClaims(t, oldCreds)
 	oldToken, _ := jwt.ParseDecoratedJWT(oldCreds)
-	appBefore, includeBefore := stateFile(t, state, "operator/app.jwt"), stateFile(t, state, "nats/operator.conf")
+	appBefore, includeBefore := stateFile(t, state, "shared/app.jwt"), stateFile(t, state, "nats/operator.conf")
 	connsBefore := totalConnections(t, srv)
 
 	mustRun(t, "rotate", "-env-file=", "host_02")
-	if !bytes.Equal(appBefore, stateFile(t, state, "operator/app.jwt")) || !bytes.Equal(includeBefore, stateFile(t, state, "nats/operator.conf")) {
+	if !bytes.Equal(appBefore, stateFile(t, state, "shared/app.jwt")) || !bytes.Equal(includeBefore, stateFile(t, state, "nats/operator.conf")) {
 		t.Error("plain rotate changed app.jwt or the include")
 	}
 	if n := totalConnections(t, srv); n != connsBefore {
 		t.Errorf("plain rotate opened %d connection(s); want none", n-connsBefore)
 	}
-	if rec := strings.TrimSpace(string(stateFile(t, state, "operator/rotating/agent-host_02.jwt"))); rec != oldToken {
+	if rec := strings.TrimSpace(string(stateFile(t, state, "shared/rotating/agent-host_02.jwt"))); rec != oldToken {
 		t.Error("the rotation record is not the previous identity's JWT")
 	}
 	newCreds := stateFile(t, state, "creds/agent-host_02.creds")
@@ -71,7 +71,7 @@ func TestRotateTwoStep(t *testing.T) {
 			t.Errorf("%s was disturbed by -finish: connected %v, flush %v", who, c.IsConnected(), err)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(state, "operator", "rotating", "agent-host_02.jwt")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(state, "shared", "rotating", "agent-host_02.jwt")); !os.IsNotExist(err) {
 		t.Errorf("the rotation record survived -finish (err %v)", err)
 	}
 	if app := loadApp(t, state); !slices.Equal(slices.Collect(maps.Keys(app.Revocations)), []string{oldClaims.Subject}) {
@@ -137,7 +137,7 @@ func TestRotateRefusalsAndResume(t *testing.T) {
 	oldPub, _ := host02(t, state)
 	mustRun(t, "rotate", "-env-file=", "host_02")
 	newPub, _ := host02(t, state)
-	rec, err := jwt.DecodeUserClaims(strings.TrimSpace(string(stateFile(t, state, "operator/rotating/agent-host_02.jwt"))))
+	rec, err := jwt.DecodeUserClaims(strings.TrimSpace(string(stateFile(t, state, "shared/rotating/agent-host_02.jwt"))))
 	if err != nil || newPub == oldPub || rec.Subject != oldPub {
 		t.Errorf("resume: new key %s, record %v (err %v); want a fresh key and the record kept at %s", newPub, rec, err, oldPub)
 	}
@@ -167,7 +167,7 @@ func TestRemoveDuringRotation(t *testing.T) {
 			t.Errorf("app.jwt does not revoke %s", credsClaims(t, creds).Subject)
 		}
 	}
-	for _, rel := range []string{"creds/agent-host_02.creds", "operator/rotating/agent-host_02.jwt"} {
+	for _, rel := range []string{"creds/agent-host_02.creds", "shared/rotating/agent-host_02.jwt"} {
 		if _, err := os.Stat(filepath.Join(state, filepath.FromSlash(rel))); !os.IsNotExist(err) {
 			t.Errorf("%s survived remove (err %v)", rel, err)
 		}

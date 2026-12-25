@@ -6,10 +6,8 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"path/filepath"
 
-	"github.com/nats-io/jwt/v2"
-
+	"github.com/asadawan01/frondro/internal/identitystate"
 	"github.com/asadawan01/frondro/internal/natsgrants"
 )
 
@@ -53,7 +51,7 @@ func runAdd(args []string, stdout, stderr io.Writer) int {
 	if !nameSet {
 		*name = hostID
 	}
-	if err := checkHostMeta(*name, *description); err != nil {
+	if err := identitystate.CheckHostMeta(*name, *description); err != nil {
 		return fail(2, err)
 	}
 	env, err := newLookupEnv(*envFile)
@@ -66,103 +64,104 @@ func runAdd(args []string, stdout, stderr io.Writer) int {
 	}
 
 	// Every input is valid; nothing was created before this point.
-	opDir := filepath.Join(state, operatorDirName)
-	st, present, err := loadOperatorState(opDir)
-	if err != nil {
+	if err := needOperator(state); err != nil {
 		return fail(1, err)
+	}
+	return withSession("add", state, stderr, func(s *identitystate.Session) int {
+		host := identitystate.RegistryHost{HostID: hostID, Name: *name, Description: *description}
+		if err := addHost(s, state, host, *seedPath, *existOK, stdout, stderr); err != nil {
+			return fail(1, err)
+		}
+		return 0
+	})
+}
+
+// addHost is add under the lock. A host that holds its own key has an identity, its public record, so
+// nothing is minted for it (spec L2-M5-I07 §6.6).
+func addHost(s *identitystate.Session, state string, host identitystate.RegistryHost, seedPath string, existOK bool, stdout, stderr io.Writer) error {
+	hostID := host.HostID
+	out := &audit{w: stdout, sub: "add"}
+	op, present, err := openOperator(s, state, out)
+	if err != nil {
+		return err
 	}
 	if !present {
-		return fail(1, fmt.Errorf("no operator in %s: run hostctl init first", opDir))
+		return errNoOperator(state)
 	}
-	if s, ok := st.app.SigningKeys.GetScope(st.signerPub); !ok || !isAgentScope(s) {
-		return fail(1, fmt.Errorf("%s/%s does not hold the agent signing key with role %q: run hostctl init", operatorDirName, appJWTFile, agentRole))
+	if !op.HasAgentScope() {
+		return fmt.Errorf("%s does not hold the agent signing key with role %q: run hostctl init", op.AppFile(), "agent")
 	}
-	regDir := filepath.Join(state, registryDirName)
-	regPath := filepath.Join(regDir, registryName)
-	regRel := registryDirName + "/" + registryName
-	doc, regExists, err := loadRegistry(regPath, regRel, *seedPath)
+	doc, regExists, err := identitystate.LoadRegistry(state, seedPath)
 	if err != nil {
-		return fail(1, err)
+		return err
 	}
 	// The registry's creator gives user admin this install's own password (L2-M4-X08 D2-D4): planned
 	// here, before any write; an existing registry is never rewritten, only warned about.
-	pwPath := filepath.Join(state, adminPasswordName)
 	password := ""
 	if !regExists {
-		if _, _, err := readStateFile(pwPath, adminPasswordName); err != nil {
-			return fail(1, err)
+		if _, _, err := identitystate.ReadFile(identitystate.Path(state, adminPasswordName), adminPasswordName); err != nil {
+			return err
 		}
 		if doc.Users, password, err = mintAdminPassword(doc.Users); err != nil {
-			return fail(1, fmt.Errorf("registry seed %s: %w", *seedPath, err))
+			return fmt.Errorf("registry seed %s: %w", seedPath, err)
 		}
-	} else if seedPasswordKept(doc, *seedPath) {
+	} else if seedPasswordKept(doc, seedPath) {
 		_, _ = io.WriteString(stderr, "hostctl add: warning: user admin still has the public seed password; move registry/persistence.json aside and run make up to generate this install's own, then add again any host the seed does not list\n")
 	}
-	credsDir := filepath.Join(state, credsDirName)
-	credsName := agentNamePrefix + hostID + ".creds"
-	credsPath := filepath.Join(credsDir, credsName)
-	credsRel := credsDirName + "/" + credsName
-	data, haveIdentity, err := readStateFile(credsPath, credsRel)
+	ids, err := identitystate.LoadCurrent(state, op, hostID)
 	if err != nil {
-		return fail(1, err)
+		return err
 	}
-	if haveIdentity {
-		uc, err := verifyAgentCreds(data, st, hostID)
-		if err != nil {
-			return fail(1, refuseCreds(credsPath, credsRel, err))
-		}
-		if st.app.IsClaimRevoked(uc) { // a half-finished remove: never re-registered silently (spec L1-M3-I09 D5)
-			return fail(1, fmt.Errorf("%s: identity %s is revoked in %s/%s (a remove did not complete): re-run hostctl remove %s",
-				credsRel, uc.Subject, operatorDirName, appJWTFile, hostID))
-		}
+	identityRel, haveIdentity := identitystate.CredsRel(hostID), ids.Current != nil
+	switch {
+	case ids.Conflict != nil:
+		return ids.Conflict
+	case haveIdentity && op.Revoked(ids.Current): // a half-finished remove: never re-registered silently (spec L1-M3-I09 D5)
+		return fmt.Errorf("%s: identity %s is revoked in %s (a remove did not complete): re-run hostctl remove %s",
+			ids.Current.Rel, ids.Current.Pub, op.AppFile(), hostID)
+	case haveIdentity:
+		identityRel = ids.Current.Rel
 	}
-	registered := doc.hasHost(hostID)
-	if haveIdentity && registered && !*existOK {
-		return fail(1, fmt.Errorf("host %s already exists (identity and registry entry); pass -exist-ok to accept an existing host", hostID))
+	registered := doc.HasHost(hostID)
+	if haveIdentity && registered && !existOK {
+		return fmt.Errorf("host %s already exists (identity and registry entry); pass -exist-ok to accept an existing host", hostID)
 	}
 
 	if !haveIdentity {
-		creds, err := mintAgent(st, hostID)
+		creds, err := op.MintAgent(hostID)
 		if err == nil {
-			err = ensureDir(state)
+			err = s.EnsureDir("", identitystate.DirMode)
 		}
 		if err == nil {
-			err = ensureDir(credsDir)
-		}
-		if err == nil {
-			err = writeAtomic(credsDir, credsName, creds, publicMode)
+			_, err = s.SaveCreds(op, hostID, creds)
 		}
 		if err != nil {
-			return fail(1, err)
+			return err
 		}
 	}
 	if !registered {
-		doc.Hosts = append(doc.Hosts, registryHost{HostID: hostID, Name: *name, Description: *description})
+		doc.Hosts = append(doc.Hosts, host)
 	}
 	if !registered || !regExists { // a seeded registry is written even when the seed already lists the host (D2)
-		regData, err := doc.encode()
-		if err == nil {
-			err = ensureDir(state)
-		}
+		err := s.EnsureDir("", identitystate.DirMode)
 		if err == nil && password != "" { // before the registry: a crash between leaves an orphan the re-run replaces (D3)
-			err = writeAtomic(state, adminPasswordName, []byte(password+"\n"), secretMode)
+			err = s.Write(adminPasswordName, []byte(password+"\n"), identitystate.SecretMode)
 		}
 		if err == nil {
-			err = ensureDirMode(regDir, registryDirMode)
-		}
-		if err == nil {
-			err = writeAtomic(regDir, registryName, regData, publicMode)
+			err = s.SaveRegistry(doc)
 		}
 		if err != nil {
-			return fail(1, err)
+			return err
 		}
 	}
 	for _, m := range []struct {
-		path string
+		rel  string
 		mode fs.FileMode
-	}{{credsDir, dirMode}, {credsPath, publicMode}, {regDir, registryDirMode}, {regPath, publicMode}, {pwPath, secretMode}} {
-		if err := chmodIfExists(m.path, m.mode); err != nil {
-			return fail(1, err)
+	}{{identitystate.CredsDir, identitystate.DirMode}, {identitystate.CredsRel(hostID), identitystate.PublicMode},
+		{identitystate.EnrolledRel(hostID), identitystate.SecretMode}, {identitystate.RegistryDir, identitystate.OpenDirMode},
+		{identitystate.RegistryRel, identitystate.PublicMode}, {adminPasswordName, identitystate.SecretMode}} {
+		if err := s.Chmod(m.rel, m.mode); err != nil {
+			return err
 		}
 	}
 
@@ -175,19 +174,10 @@ func runAdd(args []string, stdout, stderr io.Writer) int {
 	if !registered {
 		entryVerb = "appended"
 	}
-	summary := fmt.Sprintf("hostctl add: state directory %s\n"+
-		"hostctl add: host %s %s: identity %s (%s), registry entry %s (%s)\n",
-		state, hostID, hostVerb, identityVerb, credsRel, entryVerb, regRel)
+	out.line("state directory %s", state)
+	out.line("host %s %s: identity %s (%s), registry entry %s (%s)", hostID, hostVerb, identityVerb, identityRel, entryVerb, identitystate.RegistryRel)
 	if password != "" { // never the password itself (D3)
-		summary += "hostctl add: admin password created (" + adminPasswordName + ")\n"
+		out.line("admin password created (%s)", adminPasswordName)
 	}
-	if _, err := io.WriteString(stdout, summary); err != nil {
-		return fail(1, fmt.Errorf("writing to stdout: %w", err))
-	}
-	return 0
-}
-
-func isAgentScope(s jwt.Scope) bool {
-	us, ok := s.(*jwt.UserScope)
-	return ok && us.Role == agentRole
+	return out.failed()
 }

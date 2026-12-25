@@ -13,6 +13,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/asadawan01/frondro/internal/identitystate"
 )
 
 const packSummary = "write <state>/upgrade/<version>/: the agent unit and README-upgrade.md of the upgrade pack every host shares (`make agent-upgrade-pack` adds the image)"
@@ -203,7 +205,7 @@ func runPack(args []string, stdout, stderr io.Writer) int {
 	out.line("state directory %s", state)
 	out.line("pack directory %s", dir)
 	for _, d := range []string{state, filepath.Dir(dir), dir} {
-		if err := ensureDir(d); err != nil {
+		if err := identitystate.EnsureDir(d); err != nil {
 			return fail(1, err)
 		}
 	}
@@ -211,7 +213,7 @@ func runPack(args []string, stdout, stderr io.Writer) int {
 		name string
 		data []byte
 	}{{bundleUnitName, unit}, {packReadmeName, packReadme(v, steps)}} {
-		if err := writeAtomic(dir, f.name, f.data, publicMode); err != nil {
+		if err := identitystate.WriteAtomic(dir, f.name, f.data, identitystate.PublicMode); err != nil {
 			return fail(1, err)
 		}
 		out.line("%s written", f.name)

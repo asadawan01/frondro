@@ -46,8 +46,35 @@ that does not exist, and inside quotes `hostctl` refuses the value.
   is never re-minted. Hosts change only through `hostctl`. Users are added by hand, as §11.1 shows, and
   count from the backend's next start. Never edit the seed.
 
-**Never run hostctl concurrently.** It takes no lock. That includes `make up`, `make agent-bundle`
-and `make agent-upgrade-pack`, which all run it.
+**Two hostctl commands at once.** `init`, `add`, `remove` and `rotate` take a lock on `<state>`, so they
+wait for each other. That includes `make up`, which runs `init` and `add`. After 30 seconds a waiting
+command gives up, changes nothing, and its message names who holds the lock and what to do. `check` and
+`bundle` take no lock: beside a running change they may show a half-done state, so run them again. Never
+run hostctl on one state directory from two systems at once, for example Windows and WSL: neither sees the
+other's lock.
+
+**Going back to an earlier release.** The first `init`, `add`, `remove` or `rotate` of this release (and so
+the first `make up`) moves the account JWT and the rotation records from `<state>/operator/` to
+`<state>/shared/`, and prints a line for each. An earlier release does not look there: it refuses the state,
+and its message advises removing directories "to start over". **Do not follow that advice: it deletes every
+identity.** Move the files back instead:
+
+1. Stop using hostctl: no `make up`, no other hostctl command.
+2. Move the account JWT back:
+
+   ```sh
+   # central host, repository root
+   mv <state>/shared/app.jwt <state>/operator/app.jwt
+   ```
+
+3. If `<state>/shared/rotating` exists, move it back too:
+
+   ```sh
+   # central host, repository root
+   mv <state>/shared/rotating <state>/operator/rotating
+   ```
+
+4. Check out the earlier release. Its `check` accepts the state again.
 
 **A bundle holds a secret.** `<state>/bundles/host_03/agent-host_03.creds` is the host's NATS
 credential, with its private seed. Never commit it, mail it or share it. It travels only by `scp` to
@@ -231,7 +258,7 @@ go run ./scripts/hostctl check
 
 ```text
 hostctl rotate: state directory …
-hostctl rotate: host host_03 rotation recorded: previous identity U····· (operator/rotating/agent-host_03.jwt)
+hostctl rotate: host host_03 rotation recorded: previous identity U····· (shared/rotating/agent-host_03.jwt)
 hostctl rotate: host host_03 identity U····· minted (creds/agent-host_03.creds)
 hostctl rotate: host host_03 has two live identities: install the new bundle, then run hostctl rotate -finish host_03
 …
@@ -271,7 +298,7 @@ go run ./scripts/hostctl check
 
 ```text
 hostctl rotate: state directory …
-hostctl rotate: host host_03 previous identity U····· revoked (operator/app.jwt)
+hostctl rotate: host host_03 previous identity U····· revoked (shared/app.jwt)
 …
 hostctl rotate: host host_03 rotation finished: identity U····· is its only live identity
 …
@@ -297,7 +324,7 @@ go run ./scripts/hostctl remove host_03
 
 ```text
 hostctl remove: state directory …
-hostctl remove: host host_03 identity U····· revoked (operator/app.jwt)
+hostctl remove: host host_03 identity U····· revoked (shared/app.jwt)
 …
 hostctl remove: APP pushed to tls://<central-ipv4>:4222 (code 200)
 …
@@ -334,7 +361,7 @@ go run ./scripts/hostctl check
 ```
 
 `check` is offline. It reads `<state>`, connects to nothing and changes nothing, so it is safe to run
-at any time, though not concurrently with another hostctl command.
+at any time. Beside a running change it may show a half-done state: run it again.
 - It prints one line per registered host, then a line for each identity without a host and each
   pending rotation.
 - The last line is `hostctl check: <n> hosts, <k> inconsistencies`.
@@ -343,10 +370,10 @@ at any time, though not concurrently with another hostctl command.
 
 | Kind | Meaning | Fix |
 |---|---|---|
-| `no-identity` | a registered host with no `creds/agent-<id>.creds` | `add -exist-ok <id>`, or `remove <id>` |
+| `no-identity` | a registered host with no `creds/agent-<id>.creds` and no `shared/enrolled/agent-<id>.jwt` (the public record of a host that holds its own key) | `add -exist-ok <id>`, or `remove <id>` |
 | `revoked-identity` | a registered host whose identity is revoked: a `remove` stopped part-way | `remove <id>` |
-| `bad-identity` | the host's `.creds` does not verify (another operator, a tag other than `host:<id>`, or a seed mismatch) | by hand: hostctl does not repair it |
-| `no-host` | a `creds/agent-<x>.creds` with no registered host; the line says whether it is live or revoked | `remove <x>` (a misnamed file: delete it by hand) |
+| `bad-identity` | the host's `.creds`, or its `shared/enrolled/agent-<id>.jwt`, does not verify (another operator, a tag other than `host:<id>`, or a seed mismatch); or the host has both and no rotation joins them | by hand: hostctl does not repair it. If the line says that no rotation joins them, `remove <id>`, then add the host again |
+| `no-host` | a `creds/agent-<x>.creds` or a `shared/enrolled/agent-<x>.jwt` with no registered host; the line says whether it is live or revoked | `remove <x>` (a misnamed file: delete it by hand) |
 | `rotation-pending` | a rotation between its two steps, or an orphaned or malformed record | `rotate -finish <id>` or `remove <id>`; re-run `rotate <id>` if the line says the first step did not complete |
 
 ## 7. Troubleshooting
@@ -433,7 +460,7 @@ sudo timedatectl set-ntp true
 
 ### `add` refuses a revoked identity
 
-- **Symptom:** `add host_03` exits non-zero with "… is revoked in operator/app.jwt (a remove did not
+- **Symptom:** `add host_03` exits non-zero with "… is revoked in shared/app.jwt (a remove did not
   complete): re-run hostctl remove host_03".
 - **Fix:** finish the removal, then add the host again:
 

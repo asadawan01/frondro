@@ -136,7 +136,7 @@ func TestInitRendersServerInclude(t *testing.T) {
 	if r, ok := m["resolver"].(map[string]any); !ok || !maps.Equal(r, wantResolver) {
 		t.Errorf("resolver %v; want %v", m["resolver"], wantResolver)
 	}
-	wantPreload := map[string]any{sysPub: trim("operator/sys.jwt"), appPub: trim("operator/app.jwt")}
+	wantPreload := map[string]any{sysPub: trim("operator/sys.jwt"), appPub: trim("shared/app.jwt")}
 	if p, ok := m["resolver_preload"].(map[string]any); !ok || !maps.Equal(p, wantPreload) {
 		t.Error("resolver_preload is not exactly SYS and APP as stored in operator/")
 	}
@@ -186,7 +186,7 @@ func plantRevocation(t *testing.T, state string, shrink bool, key ...string) (st
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(state, "operator", "app.jwt"), []byte(token+"\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(state, "shared", "app.jwt"), []byte(token+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	c, err := jwt.DecodeAccountClaims(token)
@@ -256,10 +256,10 @@ func TestInitConvergesDrift(t *testing.T) {
 				if _, kept := app.Revocations[revoked]; app.IssuedAt <= plantedIat || !kept {
 					t.Errorf("APP iat %d (planted %d), revocation kept %v; want a newer iat from the stored claims", app.IssuedAt, plantedIat, kept)
 				}
-				if preload[app.Subject] != strings.TrimSpace(after["operator/app.jwt"]) || !strings.Contains(out, "server include written") {
+				if preload[app.Subject] != strings.TrimSpace(after["shared/app.jwt"]) || !strings.Contains(out, "server include written") {
 					t.Error("the include's APP preload is not the re-encoded app.jwt")
 				}
-			} else if before["operator/app.jwt"] != after["operator/app.jwt"] {
+			} else if before["shared/app.jwt"] != after["shared/app.jwt"] {
 				t.Error("app.jwt changed without APP drift")
 			}
 
