@@ -3,14 +3,17 @@ package main
 import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/pem"
 	"errors"
 	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -140,8 +143,8 @@ func TestPKIRerunKeepsCA(t *testing.T) {
 
 	t.Setenv("NATS_TLS_SERVER_NAMES", " 10.0.0.9 ,B.EXAMPLE,nats,b.example")
 	out := mustRun(t, "pki", "-env-file", "")
-	if !maps.Equal(first, snapshot(t, state)) || strings.Count(out, " kept ") != 2 {
-		t.Errorf("an equivalent name list changed the state directory or was not reported kept twice: %q", out)
+	if !maps.Equal(first, snapshot(t, state)) || strings.Count(out, " kept ") != 3 {
+		t.Errorf("an equivalent name list changed the state directory or was not reported kept three times: %q", out)
 	}
 
 	t.Setenv("NATS_TLS_SERVER_NAMES", "b.example")
@@ -149,9 +152,10 @@ func TestPKIRerunKeepsCA(t *testing.T) {
 		t.Errorf("changed names printed %q; want issued (names changed)", out)
 	}
 	third := snapshot(t, state)
-	for file, wantSame := range map[string]bool{"pki/ca.crt": true, "pki/ca.key": true, "pki/server.crt": false, "pki/server.key": false} {
+	for file, wantSame := range map[string]bool{"pki/ca.crt": true, "pki/ca.key": true, "pki/server.crt": false, "pki/server.key": false,
+		"pki/enroll.crt": true, "pki/enroll.key": true} {
 		if (first[file] == third[file]) != wantSame {
-			t.Errorf("%s unchanged = %v; want %v (the CA is never reissued, the server pair is)", file, !wantSame, wantSame)
+			t.Errorf("%s unchanged = %v; want %v (only the server pair is reissued)", file, !wantSame, wantSame)
 		}
 	}
 	l := leaf(t, state)
@@ -294,5 +298,96 @@ func TestPKIServesNATSOverTLS(t *testing.T) {
 		case name != "wrong.invalid" && err != nil:
 			t.Errorf("ServerName %q (empty = the URL's IP): %v", name, err)
 		}
+	}
+}
+
+// TestPKIEnrollment (L2-M5-I08 T6): whatever makes pki issue the enrollment certificate again, its key and so
+// its printed pin stay; an unusable key is refused; the certificate cannot pass for the NATS server (AC4).
+func TestPKIEnrollment(t *testing.T) {
+	t0 := time.Now()
+	pinLine := regexp.MustCompile(`(?m)^hostctl pki: enrollment certificate (.+) \(pki/enroll\.crt, expires [0-9-]{10}\): (sha256//\S{44})$`)
+	remove := func(files ...string) func(*testing.T, string) {
+		return func(t *testing.T, state string) {
+			for _, f := range files {
+				if err := os.Remove(filepath.Join(state, "pki", f)); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	}
+	for _, tc := range []struct {
+		name    string
+		mutate  func(t *testing.T, state string)
+		outcome string // "" = refused
+	}{
+		{"renewal_due", func(t *testing.T, _ string) { setNow(t, t0.Add(serverValidity-20*day)) }, "issued (renewal due)"},
+		{"ca_replaced", remove("ca.crt", "ca.key"), "issued (invalid)"},
+		{"cut_off", remove("enroll.crt"), "issued (missing)"},
+		{"key_invalid", func(t *testing.T, state string) {
+			remove("ca.crt", "ca.key")(t, state)
+			if err := os.WriteFile(filepath.Join(state, "pki", "enroll.key"), []byte("torn-content\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := setup(t)
+			state := filepath.Join(root, ".hostctl")
+			setNow(t, t0)
+			t.Setenv("NATS_TLS_SERVER_NAMES", "100.64.0.7")
+			first := pinLine.FindStringSubmatch(mustRun(t, "pki", "-env-file="))
+			if first == nil || first[1] != "issued (new key)" {
+				t.Fatalf("the first run's enrollment line: %q", first)
+			}
+			tc.mutate(t, state)
+			before := snapshot(t, state)
+			if tc.outcome == "" {
+				code, out, errOut := runTool(t, "pki", "-env-file=")
+				if code != 1 || out != "" || !strings.HasPrefix(errOut, "hostctl pki: pki/enroll.key: ") ||
+					!strings.Contains(errOut, "never replaces this key: delete the file") || strings.Contains(errOut, "torn-content") {
+					t.Errorf("exit %d, stdout %q, stderr %q; want exit 1 naming the file and the remedy, never its content", code, out, errOut)
+				}
+				if !maps.Equal(before, snapshot(t, state)) {
+					t.Error("a refused key still changed the state directory")
+				}
+				return
+			}
+
+			out := mustRun(t, "pki", "-env-file=")
+			again := pinLine.FindStringSubmatch(out)
+			if again == nil || again[1] != tc.outcome {
+				t.Fatalf("printed %q; want the enrollment certificate %s", out, tc.outcome)
+			}
+			after := snapshot(t, state)
+			if after["pki/enroll.key"] != before["pki/enroll.key"] || after["pki/enroll.crt"] == before["pki/enroll.crt"] {
+				t.Error("want a new certificate for the unchanged key")
+			}
+			cert := readCertFile(t, filepath.Join(state, "pki", "enroll.crt"))
+			sum := sha256.Sum256(cert.RawSubjectPublicKeyInfo)
+			if pin := "sha256//" + base64.StdEncoding.EncodeToString(sum[:]); again[2] != pin || first[2] != pin {
+				t.Errorf("printed pins %s, then %s; want the certificate's %s both times", first[2], again[2], pin)
+			}
+			roots := x509.NewCertPool()
+			roots.AddCert(readCertFile(t, filepath.Join(state, "pki", "ca.crt")))
+			verify := func(name string) error {
+				_, err := cert.Verify(x509.VerifyOptions{DNSName: name, Roots: roots, CurrentTime: now()})
+				return err
+			}
+			if err := verify("enrollment.docker-observability.internal"); err != nil {
+				t.Errorf("the certificate does not chain to the current CA: %v", err)
+			}
+			if tc.name != "renewal_due" {
+				return
+			}
+			if !slices.Equal(cert.DNSNames, []string{"enrollment.docker-observability.internal"}) || len(cert.IPAddresses) > 0 {
+				t.Errorf("names %q %v; want the one fixed name", cert.DNSNames, cert.IPAddresses)
+			}
+			for _, name := range []string{"nats", "localhost", "127.0.0.1", "100.64.0.7"} {
+				var wrongName x509.HostnameError
+				if err := verify(name); !errors.As(err, &wrongName) || verifyName(t, state, name) != nil {
+					t.Errorf("%s: %v; want it on the NATS server certificate only", name, err)
+				}
+			}
+		})
 	}
 }

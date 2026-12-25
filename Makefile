@@ -104,11 +104,12 @@ ENV_DOCUMENTED_ROOT ?= .
 STACK_COMPOSE_FILE ?= deploy/docker-compose/docker-compose.yml
 STACK_ENV_FILE ?= .env
 # A hostctl status line reporting a change, which `make up` answers with --force-recreate (L1-M1-X04 D6):
-# a reissued server certificate, a new operator, a created or changed APP account or user, a rewritten
-# server include, a new log store password (L1-M8-I12 D4) or delete key (L1-M9-B28 D4), a new metric store password or
+# a reissued server or enrollment certificate, a new or changed operator, a new operator signing key, a created or
+# changed APP account, user or issuer system user, a new issuer shared secret (L2-M5-I08 D15), a rewritten server
+# include, a new log store password (L1-M8-I12 D4) or delete key (L1-M9-B28 D4), a new metric store password or
 # delete key (L2-M1-I01 D9), a new sre-agent shared secret, so both readers, sre-agent and web, see it (L2-M3-W04 D18),
 # a new admin password, so the backend reads its hash (L2-M4-X08 D7), or a host whose identity or registry entry was just made. A steady state is all `kept`.
-BOOTSTRAP_CHANGED := ^hostctl pki: server certificate issued \(|^hostctl init: (operator created|account APP (created|updated)|user [^ ]+ (created|updated)|server include written)|^hostctl add: host [^ ]+ (added|registered)|^hostctl init: logstore password created|^hostctl init: logstore delete key created|^hostctl init: metricstore password created|^hostctl init: metricstore delete key created|^hostctl init: sre-agent shared secret created|^hostctl add: admin password created
+BOOTSTRAP_CHANGED := ^hostctl pki: (server|enrollment) certificate issued \(|^hostctl init: (operator (created|updated)|operator signing key created|account APP (created|updated)|user [^ ]+ (created|updated)|issuer system user (created|updated)|server include written)|^hostctl add: host [^ ]+ (added|registered)|^hostctl init: logstore password created|^hostctl init: logstore delete key created|^hostctl init: metricstore password created|^hostctl init: metricstore delete key created|^hostctl init: sre-agent shared secret created|^hostctl init: issuer shared secret created|^hostctl add: admin password created
 STACK_GATE_ENV_FILE ?= .env.example
 STREAMS_DIR ?= deploy/nats/streams
 PROVISION_NATS_ADDR ?=

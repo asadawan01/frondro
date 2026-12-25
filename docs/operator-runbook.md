@@ -46,8 +46,8 @@ that does not exist, and inside quotes `hostctl` refuses the value.
   is never re-minted. Hosts change only through `hostctl`. Users are added by hand, as §11.1 shows, and
   count from the backend's next start. Never edit the seed.
 
-**Two hostctl commands at once.** `init`, `add`, `remove` and `rotate` take a lock on `<state>`, so they
-wait for each other. That includes `make up`, which runs `init` and `add`. After 30 seconds a waiting
+**Two hostctl commands at once.** `init`, `add`, `remove`, `rotate` and `rollback` take a lock on `<state>`,
+so they wait for each other. That includes `make up`, which runs `init` and `add`. After 30 seconds a waiting
 command gives up, changes nothing, and its message names who holds the lock and what to do. `check` and
 `bundle` take no lock: beside a running change they may show a half-done state, so run them again. Never
 run hostctl on one state directory from two systems at once, for example Windows and WSL: neither sees the
@@ -55,26 +55,48 @@ other's lock.
 
 **Going back to an earlier release.** The first `init`, `add`, `remove` or `rotate` of this release (and so
 the first `make up`) moves the account JWT and the rotation records from `<state>/operator/` to
-`<state>/shared/`, and prints a line for each. An earlier release does not look there: it refuses the state,
-and its message advises removing directories "to start over". **Do not follow that advice: it deletes every
-identity.** Move the files back instead:
+`<state>/shared/`, and prints a line for each. The account JWT may also be signed by the operator signing key,
+which an earlier release does not accept. That release then refuses the state, and its message advises removing
+directories "to start over". **Do not follow that advice: it deletes every identity.** Prepare the state with
+`hostctl rollback` instead:
 
-1. Stop using hostctl: no `make up`, no other hostctl command.
-2. Move the account JWT back:
-
-   ```sh
-   # central host, repository root
-   mv <state>/shared/app.jwt <state>/operator/app.jwt
-   ```
-
-3. If `<state>/shared/rotating` exists, move it back too:
+1. Stop the stack:
 
    ```sh
    # central host, repository root
-   mv <state>/shared/rotating <state>/operator/rotating
+   make down
    ```
 
-4. Check out the earlier release. Its `check` accepts the state again.
+2. Prepare the state. `rollback` re-signs the account JWT with `operator.nk` when that is needed, and moves
+   the files back. It connects to nothing, and running it again is safe: it also finishes a run that stopped.
+
+   ```sh
+   # central host, repository root
+   go run ./scripts/hostctl rollback
+   ```
+
+3. Check out the earlier release. Run no other command of this release first: `init`, `add`, `remove`,
+   `rotate` and `make up` move the files forward again.
+4. With the earlier release checked out, check the state:
+
+   ```sh
+   # central host, repository root
+   go run ./scripts/hostctl check
+   ```
+
+5. Start the stack:
+
+   ```sh
+   # central host, repository root
+   make up
+   ```
+
+If step 2 prints `host … holds its own key`, that host stays connected, but the earlier release does not know
+its key, and `check` reports it as `no-identity`. While that release runs, do not run the `add` it suggests,
+which makes a second identity, and do not remove the host, which leaves its key valid.
+
+If step 2 says that the issuer holds the lock, run `make up`, then `make down`, then step 2 again: a stopped
+issuer clears its own lock when it starts.
 
 **A bundle holds a secret.** `<state>/bundles/host_03/agent-host_03.creds` is the host's NATS
 credential, with its private seed. Never commit it, mail it or share it. It travels only by `scp` to
@@ -475,7 +497,9 @@ go run ./scripts/hostctl add host_03
 One command per `help` row. Each runs on the central host, from the repository root.
 
 **`init`:** create the operator, accounts, agent signing key and service users once, and converge them
-on `deploy/nats/permissions.json`. `make up` runs it.
+on `deploy/nats/permissions.json`. It also makes three files for the issuer service, each once: the operator
+signing key `<state>/issuer/operator-signing.nk`, the system-account user `<state>/issuer/system.creds` and the
+shared secret `<state>/secrets/issuer_shared_secret`. `make up` runs it.
 
 ```sh
 # central host, repository root
@@ -531,12 +555,21 @@ pack every host shares. `make agent-upgrade-pack` runs it with the version it re
 go run ./scripts/hostctl pack -version <version>
 ```
 
-**`pki`:** create the dev CA once, and issue or reissue the NATS server certificate. `make up` and
-`make pki` run it.
+**`pki`:** create the dev CA once, and issue or reissue the NATS server certificate and the enrollment
+certificate. A reissued enrollment certificate keeps its key, `<state>/pki/enroll.key`, so the `sha256//…`
+fingerprint that `pki` prints stays the same. `make up` and `make pki` run it.
 
 ```sh
 # central host, repository root
 go run ./scripts/hostctl pki
+```
+
+**`rollback`:** prepare the state for an earlier release, offline. Follow *Going back to an earlier release*
+(Conventions); do not run it for anything else.
+
+```sh
+# central host, repository root
+go run ./scripts/hostctl rollback
 ```
 
 **`make disk-check`:** warn, never refuse, when the filesystem holding Docker's data cannot fit the
@@ -550,7 +583,17 @@ make disk-check
 
 **Restart after a bare `init` or `pki`.** If either one prints a change (`created`, `updated`,
 `written` or `issued (`), the running stack does not see it. Run `make down` and then `make up`. A
-plain `make up` would see `kept` and not recreate.
+plain `make up` would see `kept` and not recreate. The same holds when a `make up` stopped part-way after
+printing a change.
+
+**Replacing the operator signing key.** That key can sign changes to the account JWT. If it may have leaked,
+delete it and run `make up`. `init` makes a new key, the old one is then no longer trusted, and the stack
+restarts once. No host is affected. Central host, repository root:
+
+```sh
+rm <state>/issuer/operator-signing.nk
+make up
+```
 
 **Heartbeat interval.** `bundle` copies the central `AGENT_HEARTBEAT_INTERVAL` into `agent.env`, and
 the backend's stale and offline thresholds assume the two match. If the central value changes,

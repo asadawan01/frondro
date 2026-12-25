@@ -8,13 +8,14 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/nats-io/jwt/v2"
 )
 
 // An install older than shared/ keeps app.jwt and the rotation records in operator/. Every reader accepts
-// both places; only FinishMove, under the lock, moves them (D6, D21).
+// both places; only FinishMove, and Rollback in the other direction, move them, under the lock (D6, D21).
 
 // oldRotationRel is where the older layout keeps RotationRel(hostID).
 func oldRotationRel(hostID string) string {
@@ -122,20 +123,8 @@ func (s *Session) FinishMove(report func(format string, args ...any)) error {
 	if err := s.held(); err != nil {
 		return err
 	}
-	names, err := List(Path(s.state, oldRotatingDir))
-	if err != nil {
+	if err := s.moveRecords(oldRotatingDir, rotatingDir, report); err != nil {
 		return err
-	}
-	for _, name := range names {
-		if ok, _ := path.Match(AgentPrefix+"*"+tokenExt, name); !ok {
-			continue // hostctl check reports it, as before
-		}
-		if err := s.EnsureDir(rotatingDir, DirMode); err != nil {
-			return err
-		}
-		if err := s.moveFile(oldRotatingDir+"/"+name, rotatingDir+"/"+name, report); err != nil {
-			return err
-		}
 	}
 	if err := s.moveFile(oldAppRel, AppRel, report); err != nil {
 		return err
@@ -143,36 +132,112 @@ func (s *Session) FinishMove(report func(format string, args ...any)) error {
 	return s.dropEmpty(oldRotatingDir)
 }
 
-func (s *Session) moveFile(oldRel, newRel string, report func(format string, args ...any)) error {
-	_, inOld, err := ReadFile(Path(s.state, oldRel), oldRel)
-	if err != nil || !inOld {
+// Rollback prepares the state for a release that reads only operator/ and accepts only an APP signed by
+// operator.nk (spec L2-M5-I08 §6.6). It works offline and can be repeated: a run that was cut off is
+// finished by the next one. app.jwt moves last, because that release refuses the state until it is back, and
+// so never accepts one whose rotation records it cannot see. operator.jwt keeps the signing key, so no server
+// that starts from any of these files refuses a host (D14). report gets one line for each step as it lands.
+func (s *Session) Rollback(o *Operator, report func(format string, args ...any)) error {
+	if err := s.held(); err != nil {
 		return err
+	}
+	if err := needKey(o.opKP, operatorSeedFile, "preparing the state for an earlier release"); err != nil {
+		return err
+	}
+	if o.app.Issuer == o.opPub {
+		report("account APP kept (%s)", o.appFile)
+	} else {
+		if err := o.reencodeApp(func(*jwt.AccountClaims) {}); err != nil {
+			return err
+		}
+		if o.appFile == AppRel { // Load accepts an identical second copy; left there, it would now differ
+			if err := s.Delete(oldAppRel); err != nil {
+				return err
+			}
+		}
+		if err := s.Write(o.appFile, []byte(o.appJWT+"\n"), SecretMode); err != nil {
+			return err
+		}
+		report("account APP re-signed with %s (%s)", operatorSeedFile, o.appFile)
+	}
+
+	if err := s.EnsureDir(NATSDir, DirMode); err != nil {
+		return err
+	}
+	written, err := s.writeChanged(IncludeRel, o.renderInclude(), PublicMode)
+	if err != nil {
+		return err
+	}
+	verb := "kept"
+	if written {
+		verb = "written"
+	}
+	report("server include %s (%s)", verb, IncludeRel)
+
+	if err := s.moveRecords(rotatingDir, oldRotatingDir, report); err != nil {
+		return err
+	}
+	if err := s.moveFile(AppRel, oldAppRel, report); err != nil {
+		return err
+	}
+	return s.dropEmpty(rotatingDir)
+}
+
+// moveRecords moves every rotation record of the directory from into to, which it makes when needed.
+func (s *Session) moveRecords(from, to string, report func(format string, args ...any)) error {
+	names, err := List(Path(s.state, from))
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
+		if ok, _ := path.Match(AgentPrefix+"*"+tokenExt, name); !ok {
+			continue // hostctl check reports it, as before
+		}
+		if err := s.EnsureDir(to, DirMode); err != nil {
+			return err
+		}
+		if err := s.moveFile(from+"/"+name, to+"/"+name, report); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// moveFile moves one file between operator/ and shared/, in either direction, with one rename.
+func (s *Session) moveFile(fromRel, toRel string, report func(format string, args ...any)) error {
+	_, there, err := ReadFile(Path(s.state, fromRel), fromRel)
+	if err != nil || !there {
+		return err
+	}
+	newRel, oldRel := toRel, fromRel
+	if strings.HasPrefix(fromRel, SharedDir+"/") {
+		newRel, oldRel = fromRel, toRel
 	}
 	if _, _, _, err := readMoved(s.state, newRel, oldRel); err != nil {
 		return err
 	}
-	from, to := Path(s.state, oldRel), Path(s.state, newRel)
+	from, to := Path(s.state, fromRel), Path(s.state, toRel)
 	if _, err := os.Lstat(to); err == nil { // readMoved found them identical
-		if err := s.Delete(oldRel); err != nil {
+		if err := s.Delete(fromRel); err != nil {
 			return err
 		}
-		report("%s deleted: %s is identical", oldRel, newRel)
+		report("%s deleted: %s is identical", fromRel, toRel)
 		return nil
 	}
-	if err := handOverPath(from, Path(s.state, SharedDir)); err != nil {
-		return fmt.Errorf("giving %s the owner of %s: %w", oldRel, SharedDir, err)
+	if err := handOverPath(from, filepath.Dir(to)); err != nil {
+		return fmt.Errorf("giving %s the owner of %s: %w", fromRel, path.Dir(toRel), err)
 	}
 	err = retrySharing(func() error { return os.Rename(from, to) })
 	switch {
 	case crossDevice(err):
-		return fmt.Errorf("moving %s to %s: %s/ and %s/ must be on one file system: %w", oldRel, newRel, OperatorDir, SharedDir, err)
+		return fmt.Errorf("moving %s to %s: %s/ and %s/ must be on one file system: %w", fromRel, toRel, OperatorDir, SharedDir, err)
 	case err != nil:
-		return fmt.Errorf("moving %s to %s: %w", oldRel, newRel, err)
+		return fmt.Errorf("moving %s to %s: %w", fromRel, toRel, err)
 	}
 	if err := errors.Join(syncDir(filepath.Dir(to)), syncDir(filepath.Dir(from))); err != nil {
-		return fmt.Errorf("flushing the move of %s: %w", oldRel, err)
+		return fmt.Errorf("flushing the move of %s: %w", fromRel, err)
 	}
-	report("%s moved to %s", oldRel, newRel)
+	report("%s moved to %s", fromRel, toRel)
 	return nil
 }
 

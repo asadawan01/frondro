@@ -56,8 +56,9 @@ type Operator struct {
 	opKP, sysKP, appKP, signerKP     nkeys.KeyPair // nil when this side does not hold it
 	opPub, sysPub, appPub, signerPub string
 	opJWT, sysJWT, appJWT            string
-	app                              *jwt.AccountClaims // decoded app.jwt
-	appFile                          string             // where appJWT was read from, for messages
+	op                               *jwt.OperatorClaims // decoded operator.jwt
+	app                              *jwt.AccountClaims  // decoded app.jwt
+	appFile                          string              // where appJWT was read from, for messages
 }
 
 // AppFile is the state-relative file app.jwt was read from: AppRel, or its older place.
@@ -86,7 +87,8 @@ func refuseOperator(state string, err error) error {
 	if !errors.As(err, &bad) {
 		return err
 	}
-	return fmt.Errorf("%w; hostctl never replaces an existing operator: remove %s, %s and %s to start over (every credential is then re-issued)",
+	return fmt.Errorf("%w; hostctl never replaces an existing operator: restore the file from a backup of the state directory, or, "+
+		"only if there is none, remove %s, %s and %s to start over (every credential is then re-issued)",
 		err, filepath.Join(state, OperatorDir), filepath.Join(state, SharedDir), filepath.Join(state, CredsDir))
 }
 
@@ -150,8 +152,9 @@ func Load(state string) (o *Operator, present bool, err error) {
 }
 
 // Assemble verifies that p is one operator's state, from public data alone, and that each key it is given
-// is the one p names: the operator's JWT is self-signed, its system account is SYS, and SYS and APP are
-// issued by operator.nk's key. Accepting a second signer for APP is one change to that last check.
+// is the one p names: the operator's JWT is self-signed, its system account is SYS, operator.nk's key
+// issued SYS, and that key or a signing key that the operator's JWT lists issued APP: the server's own
+// rule (spec L2-M5-I08 D13).
 func Assemble(p Public, k Keys) (*Operator, error) {
 	o := &Operator{opKP: k.Operator, sysKP: k.System, appKP: k.App, signerKP: k.AgentSigner,
 		opJWT: p.OperatorJWT, sysJWT: p.SystemJWT, appJWT: p.AppJWT, appFile: p.AppFile}
@@ -208,10 +211,10 @@ func Assemble(p Public, k Keys) (*Operator, error) {
 		return nil, &stateError{o.appFile, "not a valid account JWT"}
 	case !matches(appSeedFile, app.Subject):
 		return nil, &stateError{o.appFile, "its subject does not match " + appSeedFile}
-	case app.Issuer != o.opPub:
-		return nil, &stateError{o.appFile, "not issued by " + operatorSeedFile}
+	case !op.DidSign(app):
+		return nil, &stateError{o.appFile, "not issued by " + operatorSeedFile + " or by a signing key that " + operatorJWTFile + " lists"}
 	}
-	o.app, o.appPub = app, app.Subject
+	o.op, o.app, o.appPub = op, app, app.Subject
 	if o.signerPub = held[signerSeedFile]; o.signerPub == "" {
 		o.signerPub = agentSignerOf(app)
 	}
@@ -276,6 +279,7 @@ func NewOperator(f natsgrants.File, limits jwt.JetStreamLimits) (*Operator, erro
 	if st.opJWT, err = op.Encode(st.opKP); err != nil {
 		return nil, fmt.Errorf("encoding the operator: %w", err)
 	}
+	st.op = op
 	sys := jwt.NewAccountClaims(st.sysPub)
 	sys.Name = "SYS"
 	if st.sysJWT, err = sys.Encode(st.opKP); err != nil {
@@ -426,18 +430,32 @@ func (o *Operator) reencodeApp(mutate func(*jwt.AccountClaims)) error {
 	return nil
 }
 
-// mintUser mints a plain user of APP holding g and returns its .creds bytes (§6.3).
-func (o *Operator) mintUser(name string, g natsgrants.Grants) ([]byte, error) {
+// userIssuer is an account whose own key issues plain users: APP, or SYS for the issuer's one user.
+type userIssuer struct {
+	kp                  nkeys.KeyPair // nil when this side does not hold it
+	pub, seedFile, name string
+}
+
+func (o *Operator) appIssuer() userIssuer {
+	return userIssuer{o.appKP, o.appPub, appSeedFile, "APP account"}
+}
+
+func (o *Operator) sysIssuer() userIssuer {
+	return userIssuer{o.sysKP, o.sysPub, sysSeedFile, "system account"}
+}
+
+// mintUser mints a plain user of the account by, holding g, and returns its .creds bytes (§6.3).
+func mintUser(by userIssuer, name string, g natsgrants.Grants) ([]byte, error) {
 	kp, err := nkeys.CreateUser()
 	if err != nil {
 		return nil, fmt.Errorf("creating the key of %s: %w", name, err)
 	}
-	return o.encodeUser(kp, name, g)
+	return encodeUser(by, kp, name, g)
 }
 
-// encodeUser issues name's JWT for userKP, signed by the APP key itself (no IssuerAccount).
-func (o *Operator) encodeUser(userKP nkeys.KeyPair, name string, g natsgrants.Grants) ([]byte, error) {
-	if err := needKey(o.appKP, appSeedFile, "minting "+name); err != nil {
+// encodeUser issues name's JWT for userKP, signed by the account's key itself (no IssuerAccount).
+func encodeUser(by userIssuer, userKP nkeys.KeyPair, name string, g natsgrants.Grants) ([]byte, error) {
+	if err := needKey(by.kp, by.seedFile, "minting "+name); err != nil {
 		return nil, err
 	}
 	pub, err := userKP.PublicKey()
@@ -449,7 +467,7 @@ func (o *Operator) encodeUser(userKP nkeys.KeyPair, name string, g natsgrants.Gr
 	uc.Pub.Allow = jwt.StringList(slices.Clone(g.Publish))
 	uc.Sub.Allow = jwt.StringList(slices.Clone(g.Subscribe))
 	uc.Resp = responsePermission(g.Responses)
-	token, err := uc.Encode(o.appKP)
+	token, err := uc.Encode(by.kp)
 	if err != nil {
 		return nil, fmt.Errorf("encoding %s: %w", name, err)
 	}
@@ -467,31 +485,36 @@ type UserPlan struct {
 func (o *Operator) PlanUsers(state string, f natsgrants.File) ([]UserPlan, error) {
 	var plans []UserPlan
 	for _, name := range f.UserNames() {
-		rel := CredsDir + "/" + name + credsExt
-		file, exists, err := ReadFile(Path(state, rel), rel)
-		if err != nil {
-			return nil, err
-		}
-		p := UserPlan{Name: name, Verb: "kept"}
-		if !exists {
-			p.Verb = "created"
-			p.Creds, err = o.mintUser(name, f.Users[name])
-		} else {
-			uc, kp, verr := verifyUserCreds(file, o.appPub)
-			if verr != nil {
-				return nil, refuseCreds(Path(state, rel), rel, verr)
-			}
-			if userDrift(uc, f.Users[name]) {
-				p.Verb = "updated"
-				p.Creds, err = o.encodeUser(kp, name, f.Users[name])
-			}
-		}
+		p, err := planUser(state, CredsDir+"/"+name+credsExt, o.appIssuer(), name, f.Users[name])
 		if err != nil {
 			return nil, err
 		}
 		plans = append(plans, p)
 	}
 	return plans, nil
+}
+
+// planUser is the plan for one plain user of the account by, whose .creds is rel.
+func planUser(state, rel string, by userIssuer, name string, g natsgrants.Grants) (UserPlan, error) {
+	p := UserPlan{Name: name, Verb: "kept"}
+	file, exists, err := ReadFile(Path(state, rel), rel)
+	if err != nil {
+		return p, err
+	}
+	if !exists {
+		p.Verb = "created"
+		p.Creds, err = mintUser(by, name, g)
+		return p, err
+	}
+	uc, kp, err := verifyUserCreds(file, by)
+	if err != nil {
+		return p, refuseCreds(Path(state, rel), rel, err)
+	}
+	if userDrift(uc, g) {
+		p.Verb = "updated"
+		p.Creds, err = encodeUser(by, kp, name, g)
+	}
+	return p, err
 }
 
 // MintAgent mints agent-<hostID> with a fresh key and returns its .creds bytes.
@@ -571,14 +594,14 @@ func readCreds(data []byte) (*jwt.UserClaims, nkeys.KeyPair, error) {
 	return uc, kp, nil
 }
 
-// verifyUserCreds accepts a plain user's .creds only when the APP key itself issued it.
-func verifyUserCreds(data []byte, appPub string) (*jwt.UserClaims, nkeys.KeyPair, error) {
+// verifyUserCreds accepts a plain user's .creds only when the account's key itself issued it.
+func verifyUserCreds(data []byte, by userIssuer) (*jwt.UserClaims, nkeys.KeyPair, error) {
 	uc, kp, err := readCreds(data)
 	if err != nil {
 		return nil, nil, err
 	}
-	if uc.Issuer != appPub || uc.IssuerAccount != "" {
-		return nil, nil, errors.New("not issued by this operator's APP account key")
+	if uc.Issuer != by.pub || uc.IssuerAccount != "" {
+		return nil, nil, fmt.Errorf("not issued by this operator's %s key", by.name)
 	}
 	return uc, kp, nil
 }
@@ -614,12 +637,13 @@ func refuseCreds(path, rel string, err error) error {
 	return fmt.Errorf("%s: %w; hostctl never replaces a credential: remove %s to have it issued again", rel, err, path)
 }
 
-// userDrift reports whether a plain user's grants differ from the file's; lists compare in order.
+// userDrift reports whether a plain user's grants differ from the wanted ones, or it expires, which no
+// plain user does; lists compare in order.
 func userDrift(uc *jwt.UserClaims, g natsgrants.Grants) bool {
 	want := responsePermission(g.Responses)
 	respEqual := (uc.Resp == nil) == (want == nil) && (want == nil || *uc.Resp == *want)
 	return !slices.Equal([]string(uc.Pub.Allow), g.Publish) || !slices.Equal([]string(uc.Sub.Allow), g.Subscribe) ||
-		len(uc.Pub.Deny)+len(uc.Sub.Deny) > 0 || !respEqual
+		len(uc.Pub.Deny)+len(uc.Sub.Deny) > 0 || !respEqual || uc.Expires != 0
 }
 
 // renderInclude is nats/operator.conf (§6.4): a pure function of the state, SYS before APP, no

@@ -6,8 +6,10 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/base64"
 	"encoding/pem"
 	"errors"
 	"flag"
@@ -32,6 +34,14 @@ const (
 	caKeyFile      = "ca.key"
 	serverCertFile = "server.crt"
 	serverKeyFile  = "server.key"
+	enrollCertFile = "enroll.crt"
+	enrollKeyFile  = "enroll.key"
+
+	// enrollName is the enrollment certificate's one name. Whoever connects to the listener knows it by its key
+	// alone (D-386), so nobody checks this name, and it is none under which NATS is reached: agents trust this
+	// CA for the NATS address, so any other name would let the listener's key pass for the NATS server (spec
+	// L2-M5-I08 D9).
+	enrollName = "enrollment.docker-observability.internal"
 
 	pemCertificate = "CERTIFICATE"
 	pemPrivateKey  = "PRIVATE KEY"
@@ -40,7 +50,7 @@ const (
 	// unsafe value before any write, so `make up` stops before compose (spec L1-M1-I06 D1).
 	natsPublishAddrEnv = "NATS_PUBLISH_ADDR"
 
-	pkiSummary = "create the dev CA once and (re)issue the NATS server certificate in " + stateDirEnv
+	pkiSummary = "create the dev CA once and (re)issue the NATS server and enrollment certificates in " + stateDirEnv
 )
 
 var (
@@ -55,7 +65,8 @@ var (
 	pkiFiles = []struct {
 		name string
 		mode fs.FileMode
-	}{{caKeyFile, identitystate.SecretMode}, {caCertFile, identitystate.PublicMode}, {serverKeyFile, identitystate.SecretMode}, {serverCertFile, identitystate.PublicMode}}
+	}{{caKeyFile, identitystate.SecretMode}, {caCertFile, identitystate.PublicMode}, {serverKeyFile, identitystate.SecretMode}, {serverCertFile, identitystate.PublicMode},
+		{enrollKeyFile, identitystate.PublicMode}, {enrollCertFile, identitystate.PublicMode}} // the key: D-90, the backend runs as 65532
 )
 
 // authority is the loaded or freshly created dev CA.
@@ -65,15 +76,17 @@ type authority struct {
 }
 
 // runPKI is `hostctl pki` (spec §6.4): validate every input, then create the CA once and keep,
-// or reissue, the server pair.
+// or reissue, the server pair and the enrollment certificate. A reissue replaces the server's key and never
+// the enrollment listener's, whose fingerprint is in install commands already shown (spec L2-M5-I08 D7).
 func runPKI(args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("hostctl pki", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	envFile := flags.String("env-file", ".env", "env file consulted after the process env (empty: none)")
 	flags.Usage = func() {
 		_, _ = fmt.Fprintf(flags.Output(), "Usage: hostctl pki [-env-file .env]\n\n%s, from %s and %s.\n"+
+			"A reissued enrollment certificate keeps its key %s; its line ends with the key's fingerprint.\n"+
 			"It also validates %s (default 127.0.0.1; never 0.0.0.0 or IPv6) and prints it for `make up`.\n\n",
-			pkiSummary, stateDirEnv, serverNamesEnv, natsPublishAddrEnv)
+			pkiSummary, stateDirEnv, serverNamesEnv, "<state>/"+pkiDirName+"/"+enrollKeyFile, natsPublishAddrEnv)
 		flags.PrintDefaults()
 	}
 	if err := flags.Parse(args); err != nil {
@@ -118,6 +131,10 @@ func runPKI(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return fail(1, err)
 	}
+	enrollKey, err := readEnrollKey(dir, present) // before the CA, so a refused run writes nothing
+	if err != nil {
+		return fail(1, err)
+	}
 	t := now()
 	ca, caCreated, err := loadOrCreateCA(dir, present, t)
 	if err != nil {
@@ -134,18 +151,25 @@ func runPKI(args []string, stdout, stderr io.Writer) int {
 			return fail(1, err)
 		}
 	}
+	enroll, enrollReason, err := convergeEnroll(dir, present, ca, enrollKey, t)
+	if err != nil {
+		return fail(1, err)
+	}
 	for _, f := range pkiFiles { // re-asserted even on a no-op run (D5)
 		if err := os.Chmod(filepath.Join(dir, f.name), f.mode); err != nil {
 			return fail(1, fmt.Errorf("setting the mode of %s/%s: %w", pkiDirName, f.name, err))
 		}
 	}
 
-	caVerb, serverVerb := "kept", "kept"
+	caVerb, serverVerb, enrollVerb := "kept", "kept", "kept"
 	if caCreated {
 		caVerb = "created"
 	}
 	if reason != "" {
 		serverVerb = "issued (" + reason + ")"
+	}
+	if enrollReason != "" {
+		enrollVerb = "issued (" + enrollReason + ")"
 	}
 	names := append(slices.Clone(defaultDNSNames), defaultIPs[0].String())
 	names = append(names, extraDNS...)
@@ -155,9 +179,11 @@ func runPKI(args []string, stdout, stderr io.Writer) int {
 	summary := fmt.Sprintf("hostctl pki: state directory %s\n"+
 		"hostctl pki: CA %s (%s/%s, expires %s)\n"+
 		"hostctl pki: server certificate %s (%s/%s, expires %s): %s\n"+
+		"hostctl pki: enrollment certificate %s (%s/%s, expires %s): %s\n"+
 		"hostctl pki: nats publish address %s\n", // `make up` provisions through it (L1-M1-I06 D3)
 		state, caVerb, pkiDirName, caCertFile, ca.cert.NotAfter.UTC().Format(time.DateOnly),
 		serverVerb, pkiDirName, serverCertFile, leaf.NotAfter.UTC().Format(time.DateOnly), strings.Join(names, ", "),
+		enrollVerb, pkiDirName, enrollCertFile, enroll.NotAfter.UTC().Format(time.DateOnly), pinOf(enroll),
 		natsAddr)
 	if _, err := io.WriteString(stdout, summary); err != nil {
 		return fail(1, fmt.Errorf("writing to stdout: %w", err))
@@ -377,15 +403,110 @@ func issueServer(dir string, ca authority, wantDNS []string, wantIPs []net.IP, t
 	return writePair(dir, serverKeyFile, serverCertFile, key, der)
 }
 
-// writePair writes key (PKCS#8, identitystate.SecretMode) and then certificate der (identitystate.PublicMode).
-func writePair(dir, keyName, certName string, key *ecdsa.PrivateKey, der []byte) (*x509.Certificate, error) {
-	keyDER, err := x509.MarshalPKCS8PrivateKey(key)
-	if err != nil {
-		return nil, fmt.Errorf("encoding %s: %w", keyName, err)
+// readEnrollKey is the enrollment listener's stored key, nil when there is none. An unusable one is refused,
+// never replaced: a new key breaks every install command already shown.
+func readEnrollKey(dir string, present map[string]bool) (*ecdsa.PrivateKey, error) {
+	if !present[enrollKeyFile] {
+		return nil, nil
 	}
-	if err := identitystate.WriteAtomic(dir, keyName, pem.EncodeToMemory(&pem.Block{Type: pemPrivateKey, Bytes: keyDER}), identitystate.SecretMode); err != nil {
+	data, err := readState(dir, enrollKeyFile)
+	if err != nil {
 		return nil, err
 	}
+	if signer, err := parseKey(data, enrollKeyFile); err == nil {
+		if key, ok := signer.(*ecdsa.PrivateKey); ok && key.Curve == elliptic.P256() {
+			return key, nil
+		}
+	}
+	return nil, fmt.Errorf("%s/%s: not one PKCS#8 ECDSA P-256 key in PEM; hostctl never replaces this key: delete the file to have a "+
+		"new one made (install commands already shown then stop working)", pkiDirName, enrollKeyFile)
+}
+
+// convergeEnroll keeps the enrollment certificate, or issues it for key and returns why. It makes a key only
+// when key is nil, and writes that key before the certificate (spec L2-M5-I08 §6.4).
+func convergeEnroll(dir string, present map[string]bool, ca authority, key *ecdsa.PrivateKey, t time.Time) (*x509.Certificate, string, error) {
+	reason := "new key"
+	if key != nil {
+		var cert *x509.Certificate
+		var err error
+		if cert, reason, err = checkEnroll(dir, present, ca, key, t); err != nil || reason == "" {
+			return cert, "", err
+		}
+	} else {
+		var err error
+		if key, err = ecdsa.GenerateKey(elliptic.P256(), rand.Reader); err != nil {
+			return nil, "", fmt.Errorf("generating the enrollment key: %w", err)
+		}
+		if err := writeKey(dir, enrollKeyFile, key, identitystate.PublicMode); err != nil {
+			return nil, "", err
+		}
+	}
+	tmpl := &x509.Certificate{
+		Subject:   pkix.Name{CommonName: "enrollment"},
+		DNSNames:  []string{enrollName},
+		NotBefore: t.Add(-backdate), NotAfter: t.Add(serverValidity),
+		KeyUsage:    x509.KeyUsageDigitalSignature,
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, ca.cert, &key.PublicKey, ca.key)
+	if err != nil {
+		return nil, "", fmt.Errorf("creating the enrollment certificate: %w", err)
+	}
+	cert, err := writeCert(dir, enrollCertFile, der)
+	return cert, reason, err
+}
+
+// checkEnroll returns the enrollment certificate to keep, or why it must be issued again for key.
+func checkEnroll(dir string, present map[string]bool, ca authority, key *ecdsa.PrivateKey, t time.Time) (*x509.Certificate, string, error) {
+	if !present[enrollCertFile] {
+		return nil, "missing", nil
+	}
+	data, err := readState(dir, enrollCertFile)
+	if err != nil {
+		return nil, "", err
+	}
+	cert, err := parseCert(data, enrollCertFile)
+	if err != nil || !keyMatches(key, cert) || !slices.Equal(cert.DNSNames, []string{enrollName}) ||
+		len(cert.IPAddresses)+len(cert.EmailAddresses)+len(cert.URIs) > 0 {
+		return nil, "invalid", nil
+	}
+	roots := x509.NewCertPool()
+	roots.AddCert(ca.cert)
+	opts := x509.VerifyOptions{Roots: roots, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, CurrentTime: t}
+	if _, err := cert.Verify(opts); err != nil {
+		return nil, "invalid", nil
+	}
+	if cert.NotAfter.Before(t.Add(renewBefore)) {
+		return nil, "renewal due", nil
+	}
+	return cert, "", nil
+}
+
+// pinOf is the fingerprint by which a client knows cert's key, in curl's --pinnedpubkey form (D-386).
+func pinOf(cert *x509.Certificate) string {
+	sum := sha256.Sum256(cert.RawSubjectPublicKeyInfo)
+	return "sha256//" + base64.StdEncoding.EncodeToString(sum[:])
+}
+
+// writePair writes key (identitystate.SecretMode) and then certificate der.
+func writePair(dir, keyName, certName string, key *ecdsa.PrivateKey, der []byte) (*x509.Certificate, error) {
+	if err := writeKey(dir, keyName, key, identitystate.SecretMode); err != nil {
+		return nil, err
+	}
+	return writeCert(dir, certName, der)
+}
+
+// writeKey writes key as PKCS#8 PEM.
+func writeKey(dir, name string, key *ecdsa.PrivateKey, mode fs.FileMode) error {
+	der, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		return fmt.Errorf("encoding %s: %w", name, err)
+	}
+	return identitystate.WriteAtomic(dir, name, pem.EncodeToMemory(&pem.Block{Type: pemPrivateKey, Bytes: der}), mode)
+}
+
+// writeCert writes certificate der (identitystate.PublicMode) and returns it parsed.
+func writeCert(dir, certName string, der []byte) (*x509.Certificate, error) {
 	if err := identitystate.WriteAtomic(dir, certName, pem.EncodeToMemory(&pem.Block{Type: pemCertificate, Bytes: der}), identitystate.PublicMode); err != nil {
 		return nil, err
 	}

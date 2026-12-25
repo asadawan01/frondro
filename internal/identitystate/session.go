@@ -64,7 +64,7 @@ func (s *Session) held() error {
 func (s *Session) tidy() error {
 	dirs := []string{SharedDir, rotatingDir, enrolledDir, NATSDir, RegistryDir}
 	if s.side == Host {
-		dirs = append(dirs, OperatorDir, CredsDir)
+		dirs = append(dirs, OperatorDir, CredsDir, IssuerDir)
 	}
 	if err := cleanTemp(s.state, dirs...); err != nil {
 		return err
@@ -85,8 +85,9 @@ func (s *Session) tidy() error {
 }
 
 // EnsureDir creates the state-relative directory rel when missing and re-asserts mode on it. A new one
-// below shared/ gets the owner of shared/ when root makes it. The issuer side leaves an existing one as it
-// is: the modes are the host side's, and on Docker Desktop's share the issuer may not change them.
+// below shared/ or operator/ gets that directory's owner when root makes it. The issuer side leaves an
+// existing one as it is: the modes are the host side's, and on Docker Desktop's share the issuer may not
+// change them.
 func (s *Session) EnsureDir(rel string, mode fs.FileMode) error {
 	if err := s.held(); err != nil {
 		return err
@@ -100,8 +101,8 @@ func (s *Session) EnsureDir(rel string, mode fs.FileMode) error {
 	if err := EnsureDirMode(p, mode); err != nil {
 		return err
 	}
-	if path.Dir(rel) == SharedDir {
-		if err := handOverPath(p, Path(s.state, SharedDir)); err != nil {
+	if parent := path.Dir(rel); parent == SharedDir || parent == OperatorDir {
+		if err := handOverPath(p, Path(s.state, parent)); err != nil {
 			return fmt.Errorf("giving %s its directory's owner: %w", rel, err)
 		}
 	}
@@ -138,20 +139,20 @@ func (s *Session) Delete(rel string) error {
 	return nil
 }
 
-// ReassertModes repairs the modes of operator/ and shared/ and of every file in them that this package
-// writes.
+// ReassertModes repairs the modes of operator/, issuer/ and shared/ and of every file in them that this
+// package writes.
 func (s *Session) ReassertModes() error {
 	for _, name := range operatorFiles {
 		if err := s.Chmod(OperatorDir+"/"+name, SecretMode); err != nil {
 			return err
 		}
 	}
-	for _, rel := range []string{AppRel, SharedDir + "/" + kernelFile} {
+	for _, rel := range []string{AppRel, SharedDir + "/" + kernelFile, SigningKeyRel, SystemCredsRel} {
 		if err := s.Chmod(rel, SecretMode); err != nil {
 			return err
 		}
 	}
-	for _, dir := range []string{SharedDir, rotatingDir, enrolledDir} {
+	for _, dir := range []string{IssuerDir, SharedDir, rotatingDir, enrolledDir} {
 		if err := s.Chmod(dir, DirMode); err != nil {
 			return err
 		}

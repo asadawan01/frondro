@@ -28,6 +28,12 @@ const (
 	sreAgentSharedSecretRel  = secretsDirName + "/" + sreAgentSharedSecretName
 )
 
+// The backend <-> issuer shared secret (spec L2-M5-I08 §6.1): minted once, never replaced.
+const (
+	issuerSharedSecretName = "issuer_shared_secret" //nolint:gosec // G101: a file name, not a credential
+	issuerSharedSecretRel  = secretsDirName + "/" + issuerSharedSecretName
+)
+
 // runInit is `hostctl init` (spec §6.6): validate every input, verify or create the operator
 // state in memory, plan the convergence, then write only what changed, all
 // under the state's lock. A key is never replaced.
@@ -47,11 +53,15 @@ func runInit(args []string, stdout, stderr io.Writer) int {
 			"It also validates the metric stores' and the metrics writer's METRICSTORE_* and METRICS_* settings, prints the\n"+
 			"stores' free-disk floor in bytes, and mints the stores' password %s and delete key %s once (never printed).\n"+
 			"It also mints the web <-> sre-agent gRPC shared secret %s once (never printed).\n"+
+			"It also makes the issuer service's files once (never printed): the operator signing key %s, which can sign\n"+
+			"account JWTs and which the operator JWT then lists, the system-account user %s and the backend <-> issuer\n"+
+			"shared secret %s.\n"+
 			"It also refuses the %s placeholders of %s, %s, %s and %s while %s is not loopback.\n\n",
 			natsgrants.Path, streamsPath, serverConfPath, initSummary, stateDirEnv,
 			logstoreMaxDiskEnv, logstoreRetentionEnv, logstoreMemoryPercentEnv, logstoreMemoryLimitEnv, "<state>/"+logstorePasswordRel,
 			"<state>/"+logstoreDeleteKeyRel, "<state>/"+metricstorePasswordRel, "<state>/"+metricstoreDeleteKeyRel,
-			"<state>/"+sreAgentSharedSecretRel, placeholderPrefix, sessionSigningKeyEnv, centrifugoAPIKeyEnv,
+			"<state>/"+sreAgentSharedSecretRel, "<state>/"+identitystate.SigningKeyRel, "<state>/"+identitystate.SystemCredsRel,
+			"<state>/"+issuerSharedSecretRel, placeholderPrefix, sessionSigningKeyEnv, centrifugoAPIKeyEnv,
 			centrifugoTokenSecretEnv, centrifugoProxySecretEnv, publishAddrEnv)
 		flags.PrintDefaults()
 	}
@@ -112,7 +122,8 @@ func runInit(args []string, stdout, stderr io.Writer) int {
 }
 
 // convergeState is init under the lock: it verifies or creates the operator in memory, finishes an older
-// release's move, plans everything, and only then writes what changed (§6.6 steps 2-5).
+// release's move, plans everything, and only then writes what changed (§6.6 steps 2-5). A stop between any
+// two writes leaves a state that loads and that the next init completes (spec L2-M5-I08 D19).
 func convergeState(s *identitystate.Session, state string, grants natsgrants.File, limits jwt.JetStreamLimits,
 	store logstoreSettings, metrics metricstoreSettings, stdout io.Writer) error {
 	out := &audit{w: stdout, sub: "init"}
@@ -130,15 +141,22 @@ func convergeState(s *identitystate.Session, state string, grants natsgrants.Fil
 	if err != nil {
 		return err
 	}
+	issuer, err := op.PlanIssuer(state, !present) // spec L2-M5-I08 §6.2
+	if err != nil {
+		return err
+	}
 	opVerb, appVerb := "created", "created"
-	appChanged := false
+	opChanged, appChanged := false, false
 	if present {
 		opVerb, appVerb = "kept", "kept"
+		if len(issuer.OperatorReasons) > 0 {
+			opChanged, opVerb = true, "updated ("+strings.Join(issuer.OperatorReasons, ", ")+")"
+		}
 		reasons, err := op.ConvergeApp(grants, limits)
 		if err != nil {
 			return err
 		}
-		if len(reasons) > 0 {
+		if reasons = append(issuer.AppReasons, reasons...); len(reasons) > 0 {
 			appChanged, appVerb = true, "updated ("+strings.Join(reasons, ", ")+")"
 		}
 	}
@@ -166,20 +184,34 @@ func convergeState(s *identitystate.Session, state string, grants natsgrants.Fil
 	if err != nil {
 		return err
 	}
+	issuerSecretVerb, issuerSecret, err := planSecret(secretsDir, issuerSharedSecretName, issuerSharedSecretRel)
+	if err != nil {
+		return err
+	}
 
-	for _, rel := range []string{"", identitystate.OperatorDir, identitystate.SharedDir, identitystate.CredsDir, identitystate.NATSDir, secretsDirName} {
+	for _, rel := range []string{"", identitystate.OperatorDir, identitystate.SharedDir, identitystate.CredsDir, identitystate.IssuerDir,
+		identitystate.NATSDir, secretsDirName} {
 		if err := s.EnsureDir(rel, identitystate.DirMode); err != nil {
 			return err
 		}
 	}
-	switch {
-	case !present:
-		err = s.WriteOperator(op)
-	case appChanged:
-		err = s.WriteApp(op)
-	}
-	if err != nil {
+	if err := s.WriteSigningKey(issuer); err != nil { // before anything that names it
 		return err
+	}
+	if !present {
+		if err := s.WriteOperator(op); err != nil {
+			return err
+		}
+	}
+	if appChanged { // before operator.jwt, which may stop listing the key that signed the old APP
+		if err := s.WriteApp(op); err != nil {
+			return err
+		}
+	}
+	if opChanged {
+		if err := s.WriteOperatorJWT(op); err != nil {
+			return err
+		}
 	}
 	for _, u := range users {
 		if u.Creds != nil {
@@ -188,28 +220,31 @@ func convergeState(s *identitystate.Session, state string, grants natsgrants.Fil
 			}
 		}
 	}
-	if includeChanged {
-		if err := s.WriteInclude(op); err != nil {
-			return err
-		}
+	if err := s.WriteSystemUser(issuer); err != nil {
+		return err
 	}
 	// 0644: nonroot (65532) containers read each through a single-file bind (D-90); the 0700 directory guards them.
 	for _, sec := range []struct {
 		rel  string
 		mint []byte // nil: kept
 	}{{logstorePasswordRel, password}, {logstoreDeleteKeyRel, deleteKey}, {metricstorePasswordRel, msPassword},
-		{metricstoreDeleteKeyRel, msDeleteKey}, {sreAgentSharedSecretRel, shared}} {
+		{metricstoreDeleteKeyRel, msDeleteKey}, {sreAgentSharedSecretRel, shared}, {issuerSharedSecretRel, issuerSecret}} {
 		if sec.mint != nil {
 			if err := s.Write(sec.rel, sec.mint, identitystate.PublicMode); err != nil {
 				return err
 			}
 		}
 	}
+	if includeChanged { // last: after a stop, the next run still prints "written", so make up still recreates (D19)
+		if err := s.WriteInclude(op); err != nil {
+			return err
+		}
+	}
 	if err := s.ReassertModes(); err != nil { // modes are re-asserted even on a no-op run (D-88)
 		return err
 	}
 	public := []string{identitystate.IncludeRel, logstorePasswordRel, logstoreDeleteKeyRel, metricstorePasswordRel,
-		metricstoreDeleteKeyRel, sreAgentSharedSecretRel}
+		metricstoreDeleteKeyRel, sreAgentSharedSecretRel, issuerSharedSecretRel}
 	for _, u := range users {
 		public = append(public, userCredsRel(u.Name))
 	}
@@ -222,10 +257,12 @@ func convergeState(s *identitystate.Session, state string, grants natsgrants.Fil
 	var b strings.Builder
 	fmt.Fprintf(&b, "hostctl init: state directory %s\n", state)
 	fmt.Fprintf(&b, "hostctl init: operator %s (%s/)\n", opVerb, identitystate.OperatorDir)
+	fmt.Fprintf(&b, "hostctl init: operator signing key %s (%s)\n", issuer.KeyVerb, identitystate.SigningKeyRel)
 	fmt.Fprintf(&b, "hostctl init: account APP %s (JetStream disk %d MiB)\n", appVerb, ceilDiv(limits.DiskStorage, 1<<20))
 	for _, u := range users {
 		fmt.Fprintf(&b, "hostctl init: user %s %s (%s)\n", u.Name, u.Verb, userCredsRel(u.Name))
 	}
+	fmt.Fprintf(&b, "hostctl init: issuer system user %s (%s)\n", issuer.User.Verb, identitystate.SystemCredsRel)
 	includeVerb := "kept"
 	if includeChanged {
 		includeVerb = "written"
@@ -234,6 +271,7 @@ func convergeState(s *identitystate.Session, state string, grants natsgrants.Fil
 	b.WriteString(logstoreLines(store, passwordVerb, deleteKeyVerb))
 	b.WriteString(metricstoreLines(metrics, msPasswordVerb, msDeleteKeyVerb))
 	fmt.Fprintf(&b, "hostctl init: sre-agent shared secret %s (%s)\n", sharedVerb, sreAgentSharedSecretRel)
+	fmt.Fprintf(&b, "hostctl init: issuer shared secret %s (%s)\n", issuerSecretVerb, issuerSharedSecretRel)
 	if _, err := io.WriteString(stdout, b.String()); err != nil {
 		return fmt.Errorf("writing to stdout: %w", err)
 	}

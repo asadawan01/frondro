@@ -13,7 +13,7 @@ import (
 )
 
 // legacyLayout puts app.jwt and the rotation records back into operator/, where releases before shared/ kept
-// them: an existing install.
+// them: an existing install, or one that rollback prepared for such a release, which keeps the signing key.
 func legacyLayout(t *testing.T, state string) {
 	t.Helper()
 	at := func(rel string) string { return filepath.Join(state, filepath.FromSlash(rel)) }
