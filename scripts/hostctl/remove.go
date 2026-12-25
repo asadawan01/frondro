@@ -5,42 +5,36 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"io/fs"
-	"os"
-	"path/filepath"
 
+	"github.com/asadawan01/frondro/internal/identitystate"
 	"github.com/asadawan01/frondro/internal/natsgrants"
 )
 
 const removeSummary = "revoke agent-<host_id>, push APP to the server, delete its .creds and registry entry (refuses the last host)"
 
-// hostState is what remove and rotate gather once every input is valid (spec §6.3): the
-// operator, the registry (R), the identity (I) and the rotation record (T), each verified.
+// hostState is what remove and rotate gather under the lock (spec L1-M3-I09 §6.3): the operator, the
+// registry and the host's identities, each verified.
 type hostState struct {
-	st         *operatorState
-	doc        registryDoc
+	op         *identitystate.Operator
+	doc        identitystate.Registry
 	registered bool
-	ident, rot *hostIdentity
+	ids        *identitystate.HostIdentities
 }
 
-func loadHostState(state, hostID string) (*hostState, error) {
-	opDir := filepath.Join(state, operatorDirName)
-	st, present, err := loadOperatorState(opDir)
+func openHost(s *identitystate.Session, state, hostID string, out *audit) (*hostState, error) {
+	op, present, err := openOperator(s, state, out)
 	if err != nil {
 		return nil, err
 	}
 	if !present {
-		return nil, fmt.Errorf("no operator in %s: run hostctl init first", opDir)
+		return nil, errNoOperator(state)
 	}
-	hs := &hostState{st: st}
-	if hs.doc, err = readRegistryFile(state); err != nil {
+	hs := &hostState{op: op}
+	if hs.doc, err = identitystate.ReadRegistry(state); err != nil {
 		return nil, err
 	}
-	hs.registered = hs.doc.hasHost(hostID)
-	if hs.ident, err = loadHostIdentity(state, st, hostID); err != nil {
-		return nil, err
-	}
-	if hs.rot, err = loadRotation(state, st, hostID); err != nil {
+	hs.registered = hs.doc.HasHost(hostID)
+	if hs.ids, err = identitystate.LoadHost(state, op, hostID); err != nil {
 		return nil, err
 	}
 	return hs, nil
@@ -61,7 +55,7 @@ func lifecycleFlags(name, usage, summary string, stderr io.Writer) (*flag.FlagSe
 }
 
 // runRemove is `hostctl remove <host_id>` (spec §6.3): validate, dial, revoke and persist APP and
-// the include, push, delete the files, then write the registry (D6). A dial failure writes
+// the include, push, delete the files, then write the registry (D6), all under the state's lock. A dial failure writes
 // nothing; a failure after the persist is completed by re-running remove.
 func runRemove(args []string, stdout, stderr io.Writer) int {
 	flags, envFile, server, caFile := lifecycleFlags("remove", "remove [-env-file F] [-server URL] [-tls-ca FILE] <host_id>",
@@ -97,99 +91,59 @@ func runRemove(args []string, stdout, stderr io.Writer) int {
 	}
 
 	// Every input is valid; nothing was created before this point.
-	hs, err := loadHostState(state, hostID)
-	if err != nil {
+	if err := needOperator(state); err != nil {
 		return fail(1, err)
 	}
-	switch {
-	case !hs.registered && hs.ident == nil && hs.rot == nil:
-		return fail(1, fmt.Errorf("host %s is not known (no registry entry, identity or pending rotation)", hostID))
-	case hs.registered && len(hs.doc.Hosts) == 1: // tracker S5, D4
-		return fail(1, fmt.Errorf("host %s is the last registered host: the registry and the backend require at least one; add another host first", hostID))
-	}
-	out := &audit{w: stdout, sub: "remove"}
-	out.line("state directory %s", state)
-	if hs.ident != nil || hs.rot != nil {
-		if err := revokeAndPush(state, hs.st, target, out, "host "+hostID+" identity", "remove "+hostID, hs.ident, hs.rot); err != nil {
+	return withSession("remove", state, stderr, func(s *identitystate.Session) int {
+		if err := removeHost(s, state, hostID, target, &audit{w: stdout, sub: "remove"}); err != nil {
 			return fail(1, err)
 		}
-		for _, id := range []*hostIdentity{hs.ident, hs.rot} {
+		return 0
+	})
+}
+
+// removeHost is remove under the lock. It revokes every identity it finds, a .creds, a public record and
+// a rotation record, so it also resolves a conflict between the first two.
+func removeHost(s *identitystate.Session, state, hostID string, target identitystate.PushTarget, out *audit) error {
+	hs, err := openHost(s, state, hostID, out)
+	if err != nil {
+		return err
+	}
+	ids := hs.ids
+	known := ids.Creds != nil || ids.Enrolled != nil || ids.Rotation != nil
+	switch {
+	case !hs.registered && !known:
+		return fmt.Errorf("host %s is not known (no registry entry, identity or pending rotation)", hostID)
+	case hs.registered && len(hs.doc.Hosts) == 1: // tracker S5, D4
+		return fmt.Errorf("host %s is the last registered host: the registry and the backend require at least one; add another host first", hostID)
+	}
+	out.line("state directory %s", state)
+	if known {
+		if err := s.RevokeAndPush(hs.op, target, out.line, "host "+hostID+" identity", "remove "+hostID, ids.Creds, ids.Enrolled, ids.Rotation); err != nil {
+			return err
+		}
+		for _, id := range []*identitystate.HostIdentity{ids.Creds, ids.Enrolled, ids.Rotation} {
 			if id == nil {
 				continue
 			}
-			if err := os.Remove(statePath(state, id.rel)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-				return fail(1, fmt.Errorf("deleting %s: %w", id.rel, err))
+			if err := s.Delete(id.Rel); err != nil {
+				return err
 			}
-			if id == hs.ident {
-				out.line("host %s identity %s deleted (%s)", hostID, id.pub, id.rel)
+			if id == ids.Rotation {
+				out.line("host %s rotation record deleted (%s)", hostID, id.Rel)
 			} else {
-				out.line("host %s rotation record deleted (%s)", hostID, id.rel)
+				out.line("host %s identity %s deleted (%s)", hostID, id.Pub, id.Rel)
 			}
 		}
 	}
-	regRel := registryDirName + "/" + registryName
-	if hs.doc.removeHost(hostID) {
-		data, err := hs.doc.encode()
-		if err == nil {
-			err = writeAtomic(filepath.Join(state, registryDirName), registryName, data, publicMode)
+	if hs.doc.RemoveHost(hostID) {
+		if err := s.SaveRegistry(hs.doc); err != nil {
+			return err
 		}
-		if err == nil {
-			err = chmodIfExists(statePath(state, regRel), publicMode)
-		}
-		if err != nil {
-			return fail(1, err)
-		}
-		out.line("host %s registry entry removed (%s)", hostID, regRel)
+		out.line("host %s registry entry removed (%s)", hostID, identitystate.RegistryRel)
 	} else {
-		out.line("host %s not registered (%s)", hostID, regRel)
+		out.line("host %s not registered (%s)", hostID, identitystate.RegistryRel)
 	}
 	out.line("host %s removed", hostID)
-	if err := out.failed(); err != nil {
-		return fail(1, err)
-	}
-	return 0
-}
-
-// revokeAndPush is the shared core of remove and rotate -finish (D6, D7): dial first, so an
-// unreachable server changes nothing; then revoke ids and persist app.jwt and the include; then
-// push. label opens each revocation line; rerun names the command that completes a failed push.
-func revokeAndPush(state string, st *operatorState, target pushTarget, out *audit, label, rerun string, ids ...*hostIdentity) error {
-	nc, err := dialPusher(st, target)
-	if err != nil {
-		return err
-	}
-	defer nc.Close()
-	revoked, err := revokeIdentities(st, ids...)
-	if err != nil {
-		return err
-	}
-	written, err := persistAPP(state, st)
-	if err != nil {
-		return err
-	}
-	seen := map[string]bool{}
-	for _, id := range ids {
-		if id == nil || seen[id.pub] {
-			continue
-		}
-		seen[id.pub] = true
-		verb := "already revoked"
-		for _, r := range revoked {
-			if r.pub == id.pub {
-				verb = "revoked"
-			}
-		}
-		out.line("%s %s %s (%s/%s)", label, id.pub, verb, operatorDirName, appJWTFile)
-	}
-	includeVerb := "kept"
-	if written {
-		includeVerb = "written"
-	}
-	out.line("server include %s (%s/%s)", includeVerb, natsDirName, includeName)
-	if err := pushAPP(nc, st); err != nil {
-		return fmt.Errorf("%w; the revocation is stored in %s/%s but the server has not applied it: re-run hostctl %s",
-			err, operatorDirName, appJWTFile, rerun)
-	}
-	out.line("APP pushed to %s (code 200)", target.url)
-	return nil
+	return out.failed()
 }

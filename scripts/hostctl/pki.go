@@ -23,6 +23,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/asadawan01/frondro/internal/identitystate"
 )
 
 const (
@@ -53,7 +55,7 @@ var (
 	pkiFiles = []struct {
 		name string
 		mode fs.FileMode
-	}{{caKeyFile, secretMode}, {caCertFile, publicMode}, {serverKeyFile, secretMode}, {serverCertFile, publicMode}}
+	}{{caKeyFile, identitystate.SecretMode}, {caCertFile, identitystate.PublicMode}, {serverKeyFile, identitystate.SecretMode}, {serverCertFile, identitystate.PublicMode}}
 )
 
 // authority is the loaded or freshly created dev CA.
@@ -106,10 +108,10 @@ func runPKI(args []string, stdout, stderr io.Writer) int {
 
 	// Every input is valid; nothing was created before this point (D8).
 	dir := filepath.Join(state, pkiDirName)
-	if err := ensureDir(state); err != nil {
+	if err := identitystate.EnsureDir(state); err != nil {
 		return fail(1, err)
 	}
-	if err := ensureDir(dir); err != nil {
+	if err := identitystate.EnsureDir(dir); err != nil {
 		return fail(1, err)
 	}
 	present, err := lstatFiles(dir)
@@ -375,16 +377,16 @@ func issueServer(dir string, ca authority, wantDNS []string, wantIPs []net.IP, t
 	return writePair(dir, serverKeyFile, serverCertFile, key, der)
 }
 
-// writePair writes key (PKCS#8, secretMode) and then certificate der (publicMode).
+// writePair writes key (PKCS#8, identitystate.SecretMode) and then certificate der (identitystate.PublicMode).
 func writePair(dir, keyName, certName string, key *ecdsa.PrivateKey, der []byte) (*x509.Certificate, error) {
 	keyDER, err := x509.MarshalPKCS8PrivateKey(key)
 	if err != nil {
 		return nil, fmt.Errorf("encoding %s: %w", keyName, err)
 	}
-	if err := writeAtomic(dir, keyName, pem.EncodeToMemory(&pem.Block{Type: pemPrivateKey, Bytes: keyDER}), secretMode); err != nil {
+	if err := identitystate.WriteAtomic(dir, keyName, pem.EncodeToMemory(&pem.Block{Type: pemPrivateKey, Bytes: keyDER}), identitystate.SecretMode); err != nil {
 		return nil, err
 	}
-	if err := writeAtomic(dir, certName, pem.EncodeToMemory(&pem.Block{Type: pemCertificate, Bytes: der}), publicMode); err != nil {
+	if err := identitystate.WriteAtomic(dir, certName, pem.EncodeToMemory(&pem.Block{Type: pemCertificate, Bytes: der}), identitystate.PublicMode); err != nil {
 		return nil, err
 	}
 	cert, err := x509.ParseCertificate(der)

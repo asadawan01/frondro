@@ -82,7 +82,7 @@ func TestAddMintsHostScopedAgent(t *testing.T) {
 	state := filepath.Join(root, ".hostctl")
 	mustRun(t, initArgs(permsFile())...)
 	f := loadGrants(t)
-	appBefore := stateFile(t, state, "operator/app.jwt")
+	appBefore := stateFile(t, state, "shared/app.jwt")
 	app := loadApp(t, state)
 	signerPub := seedPub(t, state, "agent-signer")
 	scope := signerScope(t, app, signerPub)
@@ -115,7 +115,7 @@ func TestAddMintsHostScopedAgent(t *testing.T) {
 			t.Errorf("%s: the template rendered for its tag differs from File.RenderAgent", id)
 		}
 	}
-	if !bytes.Equal(appBefore, stateFile(t, state, "operator/app.jwt")) {
+	if !bytes.Equal(appBefore, stateFile(t, state, "shared/app.jwt")) {
 		t.Error("add changed app.jwt; adding a user needs no account change (J4)")
 	}
 }

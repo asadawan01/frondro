@@ -1,8 +1,8 @@
 // Command hostctl manages this dev host's NATS identity state: everything it writes is kept in
 // HOSTCTL_STATE_DIR, a git-ignored directory (L1_SCOPE.md §3.1.5, §5.1; L1_DESIGN.md §6.5,
-// §6.7). It imports github.com/nats-io/jwt/v2, github.com/nats-io/nkeys, internal/natsgrants,
-// packages/subjects and github.com/nats-io/nats.go, and never os/exec: it shells out to nothing,
-// and it connects only for remove (when it has an identity to revoke) and rotate -finish, which
+// §6.7). The identity state's own code, its lock included, is internal/identitystate, which the issuer
+// service can use too (spec L2-M5-I07). hostctl never imports os/exec: it shells out to nothing, and it
+// connects only for remove (when it has an identity to revoke) and rotate -finish, which
 // push APP to the server as an in-memory SYS user over tls:// (spec L1-M1-I04 D14; spec L1-M1-I05
 // D6, D12; spec L1-M3-I09 D9, D11). init, add, pki, check, bundle, pack and plain rotate connect
 // to nothing.
@@ -35,14 +35,20 @@
 //	<state>/pki/server.crt            0644  the NATS server certificate (leaf only)
 //	<state>/pki/server.key            0600  the NATS server private key: the nats service only
 //	<state>/operator/                 0700  hostctl only, never mounted
-//	<state>/operator/{operator,sys,app}.{nk,jwt}, agent-signer.nk
-//	                                  0600  seeds and the operator, SYS and stored APP JWTs
-//	<state>/operator/rotating/        0700  one record per pending rotation (spec L1-M3-I09 D2)
-//	<state>/operator/rotating/agent-<id>.jwt
-//	                                  0600  the previous identity's user JWT, never its seed
+//	<state>/operator/{operator,sys,app,agent-signer}.nk, {operator,sys}.jwt
+//	                                  0600  every seed, and the operator and SYS JWTs
+//	<state>/shared/                   0700  no seed, ever: made for the issuer to mount (spec L2-M5-I07 §6.1)
+//	<state>/shared/app.jwt            0600  the stored APP JWT, which holds the revocations
+//	<state>/shared/rotating/agent-<id>.jwt
+//	                                  0600  one per pending rotation: the previous identity's user JWT,
+//	                                        never its seed (spec L1-M3-I09 D2); the directory is 0700
+//	<state>/shared/enrolled/agent-<id>.jwt
+//	                                  0600  the public record of a host that holds its own key: its user
+//	                                        JWT; such a host has no .creds here; the directory is 0700
+//	<state>/shared/.lock, .lock.owner 0600  the lock; .lock.owner exists only while it is held, or after a crash
 //	<state>/creds/                    0700
 //	<state>/creds/<user>.creds        0644  backend, provisioner (permissions.json users)
-//	<state>/creds/agent-<id>.creds    0644  one per added host
+//	<state>/creds/agent-<id>.creds    0644  one per host whose key hostctl minted
 //	<state>/nats/                     0700
 //	<state>/nats/operator.conf        0644  the server include: operator, resolver, preload (JWTs only)
 //	<state>/secrets/                  0700
@@ -67,6 +73,11 @@
 //	<state>/upgrade/<version>/        0700  docker-compose.yml, README-upgrade.md (0644 each); agent-image.tar
 //	                                        from make agent-upgrade-pack; no secret
 //
+// init, add, remove and rotate change the identity state under one lock, so they wait for each other, for
+// at most 30 s. The first of them on a state that an earlier release wrote moves app.jwt and the rotation
+// records from operator/ to shared/, unchanged. check and bundle take no lock, read either layout and
+// never write the identity state; pki, pack and bundle write only outside it.
+//
 // Inputs: HOSTCTL_STATE_DIR (default .hostctl), NATS_TLS_SERVER_NAMES and, for pki, bundle and the
 // default -server of remove and rotate -finish (tls://<NATS_PUBLISH_ADDR>:4222, CA <state>/pki/ca.crt),
 // NATS_PUBLISH_ADDR (default 127.0.0.1; one IPv4, never 0.0.0.0 or IPv6; spec L1-M1-I06 D1) are
@@ -85,7 +96,7 @@
 // loopback, naming the keys, never a value (spec L2-M4-I04 D1-D4).
 //
 // Exit 0 = done (created, kept, updated, added, removed, rotated, reissued, bundled or consistent);
-// 1 = runtime failure or refusal (I/O, an unusable CA, an inconsistent operator state, a duplicate,
+// 1 = runtime failure or refusal (I/O, the state stayed locked, an unusable CA, an inconsistent operator state, a duplicate,
 // unknown, unregistered or last host, a missing registry, identity or PKI file, an unverifiable or
 // revoked identity or rotation record, a rotation pending or absent, a publish address not on the
 // server certificate, a dial, TLS or auth failure, no responder, a reply other than code 200, a
@@ -101,7 +112,6 @@ package main
 import (
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -114,29 +124,15 @@ const (
 	defaultStateDir = ".hostctl"
 	pkiDirName      = "pki"
 
-	operatorDirName  = "operator"
-	credsDirName     = "creds"
-	natsDirName      = "nats"
-	registryDirName  = "registry"
-	includeName      = "operator.conf"
-	registryName     = "persistence.json"
 	registrySeedPath = "deploy/backend/persistence.json"
 	streamsPath      = "deploy/nats/streams"
 	serverConfPath   = "deploy/nats/nats-server.conf"
-	agentRole        = "agent"
-	resolverDir      = "/data/jwt"
 
 	// jsHeadroom is APP's JetStream disk above the streams' max_bytes total (spec L1-M2-I08 D3): the
 	// server refuses a publish (err 10002) when the account's bytes plus the message exceed the limit,
 	// before discard-old frees space, so a full stream only keeps rolling with room for one message.
 	// 64 MiB ≥ any max_payload the conf allows (≤ max_pending, default 64 MiB).
 	jsHeadroom int64 = 64 << 20
-
-	dirMode    fs.FileMode = 0o700
-	secretMode fs.FileMode = 0o600
-	publicMode fs.FileMode = 0o644
-
-	registryDirMode fs.FileMode = 0o755 // D8: registry/ holds no secret; the backend container reads it
 
 	caValidity     = 3650 * 24 * time.Hour
 	serverValidity = 365 * 24 * time.Hour
@@ -210,51 +206,6 @@ func resolveStateDir(env lookupEnv) (string, error) {
 		return "", fmt.Errorf("resolving %s %q: %w", stateDirEnv, dir, err)
 	}
 	return abs, nil
-}
-
-// ensureDir creates path (and any missing parent) and re-asserts dirMode on it, which MkdirAll
-// alone does not do for an existing directory (§7 F9; D5).
-func ensureDir(path string) error { return ensureDirMode(path, dirMode) }
-
-// ensureDirMode is ensureDir with an explicit mode: registry/ is the one 0755 directory (I05 D8).
-func ensureDirMode(path string, mode fs.FileMode) error {
-	if err := os.MkdirAll(path, mode); err != nil {
-		return fmt.Errorf("creating %s: %w", path, err)
-	}
-	if err := os.Chmod(path, mode); err != nil {
-		return fmt.Errorf("setting the mode of %s: %w", path, err)
-	}
-	return nil
-}
-
-// writeAtomic writes dir/name through a temp file in dir (never os.TempDir) that is chmodded
-// and renamed into place, so an existing file's mode is never inherited (§7 F6) and no partial
-// file is ever left under the final name (D8). The temp file is removed on any error.
-func writeAtomic(dir, name string, data []byte, mode fs.FileMode) (err error) {
-	f, err := os.CreateTemp(dir, "."+name+".tmp-*")
-	if err != nil {
-		return fmt.Errorf("creating a temp file for %s: %w", name, err)
-	}
-	tmp := f.Name()
-	defer func() {
-		if err != nil {
-			_ = os.Remove(tmp)
-		}
-	}()
-	if _, err = f.Write(data); err != nil {
-		_ = f.Close()
-		return fmt.Errorf("writing %s: %w", name, err)
-	}
-	if err = f.Close(); err != nil {
-		return fmt.Errorf("closing %s: %w", name, err)
-	}
-	if err = os.Chmod(tmp, mode); err != nil {
-		return fmt.Errorf("setting the mode of %s: %w", name, err)
-	}
-	if err = os.Rename(tmp, filepath.Join(dir, name)); err != nil {
-		return fmt.Errorf("renaming %s into place: %w", name, err)
-	}
-	return nil
 }
 
 // lookupEnv resolves one key: the process env first, then the -env-file.

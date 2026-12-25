@@ -18,6 +18,7 @@ import (
 	"github.com/nats-io/nats-server/v2/conf"
 	"github.com/nats-io/nkeys"
 
+	"github.com/asadawan01/frondro/internal/identitystate"
 	"github.com/asadawan01/frondro/internal/natsgrants"
 )
 
@@ -71,7 +72,7 @@ func loadGrants(t *testing.T) natsgrants.File {
 
 func loadApp(t *testing.T, state string) *jwt.AccountClaims {
 	t.Helper()
-	c, err := jwt.DecodeAccountClaims(string(bytes.TrimSpace(stateFile(t, state, "operator/app.jwt"))))
+	c, err := jwt.DecodeAccountClaims(string(bytes.TrimSpace(stateFile(t, state, "shared/app.jwt"))))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,7 +175,7 @@ func dropUser(name string) func(m map[string]any) {
 
 // TestInitAddKeepSecretsInStateDir: init and add write only under the state directory, leave no
 // temp file, and credential material lands exactly where §6.2 puts it: seeds in operator/*.nk and
-// creds/, JWTs also in operator/*.jwt and the include, nothing in registry/ (AC1, AC7; inv. 2).
+// creds/, JWTs also in operator/*.jwt, shared/app.jwt and the include, nothing in registry/ (AC1, AC7; inv. 2).
 func TestInitAddKeepSecretsInStateDir(t *testing.T) {
 	root := setup(t)
 	before := snapshot(t, root)
@@ -205,7 +206,7 @@ func TestInitAddKeepSecretsInStateDir(t *testing.T) {
 	}
 	want := map[string][]string{
 		"nkey-seed": append([]string{"operator/agent-signer.nk", "operator/app.nk", "operator/operator.nk", "operator/sys.nk"}, creds...),
-		"jwt": append([]string{"nats/operator.conf", "operator/app.jwt", "operator/operator.jwt", "operator/sys.jwt"},
+		"jwt": append([]string{"nats/operator.conf", "shared/app.jwt", "operator/operator.jwt", "operator/sys.jwt"},
 			creds...),
 		"nats-jwt-block": creds,
 	}
@@ -229,9 +230,10 @@ func TestStateModes(t *testing.T) {
 		"nats/operator.conf": 0o644, "registry/persistence.json": 0o644, "creds/agent-host_03.creds": 0o644,
 		"secrets": 0o700, "secrets/logstore_password": 0o644, "secrets/logstore_delete_key": 0o644, // L1-M8-I12 D4; L1-M9-B28 D4
 		"secrets/metricstore_password": 0o644, "secrets/metricstore_delete_key": 0o644, // L2-M1-I01 D9
-		"secrets/sre_agent_shared_secret": 0o644, // L2-M3-S08 D3 (D-90: nonroot sre-agent and web read it)
-		"admin_password":                  0o600} // X08-T6 (L2-M4-X08 D3)
-	for _, name := range operatorFiles {
+		"secrets/sre_agent_shared_secret": 0o644,                                                 // L2-M3-S08 D3 (D-90: nonroot sre-agent and web read it)
+		"admin_password":                  0o600,                                                 // X08-T6 (L2-M4-X08 D3)
+		"shared":                          0o700, "shared/.lock": 0o600, "shared/app.jwt": 0o600} // L2-M5-I07 §6.1
+	for _, name := range identitystate.OperatorFiles() {
 		want["operator/"+name] = 0o600
 	}
 	for _, u := range loadGrants(t).UserNames() {

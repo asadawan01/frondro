@@ -9,6 +9,8 @@ import (
 	"slices"
 
 	"golang.org/x/crypto/bcrypt"
+
+	"github.com/asadawan01/frondro/internal/identitystate"
 )
 
 // The install's admin password (L2-M4-X08 D2, D3): hostctl add generates it when it creates the
@@ -25,7 +27,7 @@ const (
 var errTwoAdmins = errors.New(`users: more than one user "admin"`)
 
 // registryUser is the lenient view of a user: the backend is the strict validator, and
-// parseRegistry has already checked that every user is a JSON object.
+// identitystate.ParseRegistry has already checked that every user is a JSON object.
 type registryUser struct {
 	Username     string `json:"username"`
 	PasswordHash string `json:"password_hash"`
@@ -96,12 +98,12 @@ func mintAdminPassword(users []json.RawMessage) (out []json.RawMessage, password
 
 // seedPasswordKept reports whether an existing registry's admin still holds the seed's hash, an
 // install created before L2-M4-X08 (D4). Best effort: any read or parse failure reports false.
-func seedPasswordKept(reg registryDoc, seedPath string) bool {
+func seedPasswordKept(reg identitystate.Registry, seedPath string) bool {
 	data, err := os.ReadFile(seedPath) //nolint:gosec // G304: the repository's committed registry seed (-registry-seed), read-only
 	if err != nil {
 		return false
 	}
-	seed, err := parseRegistry(data)
+	seed, err := identitystate.ParseRegistry(data)
 	if err != nil {
 		return false
 	}

@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/asadawan01/frondro/internal/identitystate"
 	"github.com/asadawan01/frondro/internal/natsgrants"
 )
 
@@ -45,8 +46,9 @@ var (
 )
 
 // runBundle is `hostctl bundle <host_id>` (spec §6.2): every input is checked (exit 2), then the
-// state (exit 1), before the bundle directory is created. It reads the host's current .creds only,
-// never operator/rotating/, so mid-rotation it packs the new identity (D10; spec L1-M3-I09 H3).
+// state (exit 1), before the bundle directory is created. It reads the host's current .creds,
+// not the rotation record, so mid-rotation it packs the new identity (D10; spec L1-M3-I09 H3). A host that
+// holds its own key has no .creds to pack and is refused (spec L2-M5-I07 §6.6).
 func runBundle(args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("hostctl bundle", flag.ContinueOnError)
 	flags.SetOutput(stderr)
@@ -108,7 +110,7 @@ func runBundle(args []string, stdout, stderr io.Writer) int {
 		return fail(2, fmt.Errorf("-env-example: %w", err))
 	}
 	agentEnv, err := fillAgentEnv(template, map[string]string{
-		"HOST_ID": hostID, "NATS_URL": target.url, "NATS_TLS_SERVER_NAME": addr.String(), "DOCKER_SOCKET_GID": *gid,
+		"HOST_ID": hostID, "NATS_URL": target.URL(), "NATS_TLS_SERVER_NAME": addr.String(), "DOCKER_SOCKET_GID": *gid,
 		heartbeatIntervalEnv: env(heartbeatIntervalEnv), logLevelEnv: env(logLevelEnv),
 	})
 	if err != nil {
@@ -124,10 +126,10 @@ func runBundle(args []string, stdout, stderr io.Writer) int {
 	out := &audit{w: stdout, sub: "bundle"}
 	out.line("state directory %s", state)
 	out.line("bundle directory %s", dir)
-	out.line("host %s identity %s (%s)", hostID, ident.pub, ident.rel)
-	out.line("NATS_URL %s, server name %s", target.url, addr)
+	out.line("host %s identity %s (%s)", hostID, ident.Pub, ident.Rel)
+	out.line("NATS_URL %s, server name %s", target.URL(), addr)
 	for _, d := range []string{filepath.Dir(dir), dir} {
-		if err := ensureDir(d); err != nil {
+		if err := identitystate.EnsureDir(d); err != nil {
 			return fail(1, err)
 		}
 	}
@@ -135,15 +137,15 @@ func runBundle(args []string, stdout, stderr io.Writer) int {
 		name string
 		data []byte
 	}{
-		{bundleUnitName, unit}, {bundleEnvName, agentEnv}, {filepath.Base(ident.rel), files.creds},
-		{caCertFile, files.ca}, {bundleReadmeName, bundleReadme(hostID, target.url)},
+		{bundleUnitName, unit}, {bundleEnvName, agentEnv}, {filepath.Base(ident.Rel), files.creds},
+		{caCertFile, files.ca}, {bundleReadmeName, bundleReadme(hostID, target.URL())},
 	} {
-		if err := writeAtomic(dir, f.name, f.data, publicMode); err != nil { // 0644 for uid 65532; the 0700 directory guards the seed (D15)
+		if err := identitystate.WriteAtomic(dir, f.name, f.data, identitystate.PublicMode); err != nil { // 0644 for uid 65532; the 0700 directory guards the seed (D15)
 			return fail(1, err)
 		}
 		out.line("%s written", f.name)
 	}
-	if isLoopbackURL(target.url) {
+	if isLoopbackURL(target.URL()) {
 		out.line("notice: NATS_URL is loopback: only this machine reaches it; set %s (and %s) or pass -server", natsPublishAddrEnv, serverNamesEnv)
 	}
 	if *gid == "" {
@@ -162,40 +164,43 @@ type bundleFiles struct{ creds, ca []byte }
 // loadBundleState is §6.2.1's exit-1 checks, in order: an operator, a registry that lists the
 // host, a current identity that verifies and is not revoked, the dev PKI, and addr on the server
 // certificate, so a bundle never fails first on the remote host (D11).
-func loadBundleState(state, hostID string, addr netip.Addr) (bundleFiles, *hostIdentity, error) {
-	opDir := filepath.Join(state, operatorDirName)
-	st, present, err := loadOperatorState(opDir)
+func loadBundleState(state, hostID string, addr netip.Addr) (bundleFiles, *identitystate.HostIdentity, error) {
+	op, err := loadOperator(state)
 	if err != nil {
 		return bundleFiles{}, nil, err
 	}
-	if !present {
-		return bundleFiles{}, nil, fmt.Errorf("no operator in %s: run hostctl init first", opDir)
-	}
-	doc, err := readRegistryFile(state)
+	doc, err := identitystate.ReadRegistry(state)
 	if err != nil {
 		return bundleFiles{}, nil, err
 	}
-	if !doc.hasHost(hostID) {
+	if !doc.HasHost(hostID) {
 		return bundleFiles{}, nil, fmt.Errorf("host %s is not registered: run hostctl add %s first", hostID, hostID)
 	}
-	ident, err := loadHostIdentity(state, st, hostID)
-	switch {
-	case err != nil:
+	ids, err := identitystate.LoadCurrent(state, op, hostID)
+	if err != nil {
 		return bundleFiles{}, nil, err
+	}
+	ident := ids.Current
+	switch {
+	case ids.Conflict != nil:
+		return bundleFiles{}, nil, ids.Conflict
 	case ident == nil:
-		return bundleFiles{}, nil, fmt.Errorf("host %s has no identity (%s): run hostctl check", hostID, credsRel(hostID))
-	case st.app.IsClaimRevoked(ident.claims):
-		return bundleFiles{}, nil, fmt.Errorf("host %s identity %s is revoked in %s/%s: run hostctl check", hostID, ident.pub, operatorDirName, appJWTFile)
+		return bundleFiles{}, nil, fmt.Errorf("host %s has no identity (%s): run hostctl check", hostID, identitystate.CredsRel(hostID))
+	case ident == ids.Enrolled:
+		return bundleFiles{}, nil, fmt.Errorf("host %s holds its own key (%s): central has no private key to put in a bundle. "+
+			"To make it a bundle host, run hostctl rotate %s first", hostID, ident.Rel, hostID)
+	case op.Revoked(ident):
+		return bundleFiles{}, nil, fmt.Errorf("host %s identity %s is revoked in %s: run hostctl check", hostID, ident.Pub, op.AppFile())
 	}
 	read := func(rel, hint string) ([]byte, error) {
-		data, ok, err := readStateFile(statePath(state, rel), rel)
+		data, ok, err := identitystate.ReadFile(identitystate.Path(state, rel), rel)
 		if err == nil && !ok {
 			err = fmt.Errorf("no %s: %s", rel, hint)
 		}
 		return data, err
 	}
 	var files bundleFiles
-	if files.creds, err = read(ident.rel, "run hostctl check"); err != nil {
+	if files.creds, err = read(ident.Rel, "run hostctl check"); err != nil {
 		return bundleFiles{}, nil, err
 	}
 	if files.ca, err = read(pkiDirName+"/"+caCertFile, "run hostctl pki (make pki)"); err != nil {
@@ -269,7 +274,7 @@ func bundleReadme(hostID, natsURL string) []byte {
 	if _, err := netip.ParseAddr(u.Hostname()); err != nil {
 		dns = fmt.Sprintf(", plus DNS to resolve `%s`", u.Hostname())
 	}
-	creds := agentNamePrefix + hostID + ".creds"
+	creds := identitystate.AgentPrefix + hostID + ".creds"
 	lines := []string{
 		fmt.Sprintf("# Agent bundle for host `%s`", hostID),
 		"",
