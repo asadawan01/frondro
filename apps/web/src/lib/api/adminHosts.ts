@@ -1,5 +1,5 @@
 /**
- * The browser's calls to the admin host relays (`L2-M5-W23` §6.3) over `L2-M5-B12`'s API, for
+ * The browser's calls to the admin host relays (`L2-M5-W23` §6.3, `L2-M5-W24` §6.2) over `L2-M5-B12`'s API, for
  * `/admin/hosts`.
  *
  * **Browser-only**, like `mcpTokens.ts`: it never imports `./backend` or `./relay` (invariant 2),
@@ -17,6 +17,7 @@ import {
   type AdminHostAction,
   type AdminHostList,
   type AdminHostProtection,
+  type AdminHostRotation,
   type AdminHostState,
   type AdminHostToken,
   type EnrollmentProblem,
@@ -73,6 +74,13 @@ function asToken(value: unknown): AdminHostToken | null {
   return { kind, issuedAt, expiresAt, expired };
 }
 
+function asRotation(value: unknown): AdminHostRotation | null {
+  if (!isRecord(value)) return null;
+  const { restartedAt, previousRevoked } = value;
+  if ((restartedAt !== null && !isTime(restartedAt)) || typeof previousRevoked !== "boolean") return null;
+  return { restartedAt, previousRevoked };
+}
+
 /** One host, whole or `null`. An action this page does not know is left out: it could not offer it anyway. */
 export function asAdminHost(value: unknown): AdminHost | null {
   if (!isRecord(value)) return null;
@@ -82,7 +90,9 @@ export function asAdminHost(value: unknown): AdminHost | null {
   if (identityIssuedAt !== null && !isTime(identityIssuedAt)) return null;
   const token = value.token === null ? null : asToken(value.token);
   if (token === null && value.token !== null) return null;
-  return { hostId, name, description, state, holdsOwnKey, protected: value.protected, identityIssuedAt, token, actions: actions.filter((action) => oneOf(ACTIONS, action)), cliHint };
+  const rotation = value.rotation === null ? null : asRotation(value.rotation);
+  if (rotation === null && value.rotation !== null) return null;
+  return { hostId, name, description, state, holdsOwnKey, protected: value.protected, identityIssuedAt, token, actions: actions.filter((action) => oneOf(ACTIONS, action)), cliHint, rotation };
 }
 
 function asList(value: unknown): AdminHostList | null {
@@ -114,7 +124,7 @@ const pathOf = (hostId: string): string => `${ADMIN_HOSTS_RELAY_PATH}/${encodeUR
  * `narrow` is `null` for a 204, whose body is never read. An abort is a `DOMException`, which is not
  * an `Error` in jsdom, so the cause is read off the deadline's signal.
  */
-async function call<T>(method: "GET" | "POST" | "PATCH", path: string, json: object | undefined, narrow: ((body: unknown) => T | null) | null, signal?: AbortSignal): Promise<HostOutcome<T>> {
+async function call<T>(method: "GET" | "POST" | "PATCH" | "DELETE", path: string, json: object | undefined, narrow: ((body: unknown) => T | null) | null, signal?: AbortSignal): Promise<HostOutcome<T>> {
   const deadline = AbortSignal.timeout(method === "GET" ? HOST_LIST_DEADLINE_MS : HOST_CHANGE_DEADLINE_MS);
   const init: RequestInit = { method, credentials: "same-origin", cache: "no-store", signal: signal === undefined ? deadline : AbortSignal.any([signal, deadline]) };
   if (json !== undefined) {
@@ -178,12 +188,28 @@ export function editHost(hostId: string, input: { name: string; description: str
   });
 }
 
-/** `POST …/token` → 201. The kind is the issuer's: `rotate` once the host has enrolled (D21). */
-export function issueHostToken(hostId: string): Promise<HostOutcome<IssuedToken>> {
-  return call("POST", `${pathOf(hostId)}/token`, { restartRotation: false }, (body) => (isRecord(body) ? asIssued(body, body.hostId, hostId) : null));
+/**
+ * `POST …/token` → 201. The kind is the issuer's: `rotate` once the host has enrolled (D21).
+ * `restartRotation` revokes the newer identity of a waiting rotation at once (`L2-M5-W24` D20).
+ */
+export function issueHostToken(hostId: string, restartRotation = false): Promise<HostOutcome<IssuedToken>> {
+  return call("POST", `${pathOf(hostId)}/token`, { restartRotation }, (body) => (isRecord(body) ? asIssued(body, body.hostId, hostId) : null));
 }
 
 /** `POST …/cancel` without a body → 204. */
 export function cancelHost(hostId: string): Promise<HostOutcome<null>> {
   return call<null>("POST", `${pathOf(hostId)}/cancel`, undefined, null);
+}
+
+/** `POST …/finish` without a body → the host, its old identity revoked. `retiredFile` is only ever compared with `""`. */
+export function finishRotation(hostId: string): Promise<HostOutcome<{ host: AdminHost; retiredFile: string }>> {
+  return call("POST", `${pathOf(hostId)}/finish`, undefined, (body) => {
+    const host = isRecord(body) ? asAdminHost(body.host) : null;
+    return !isRecord(body) || host?.hostId !== hostId || typeof body.retiredFile !== "string" ? null : { host, retiredFile: body.retiredFile };
+  });
+}
+
+/** `DELETE /api/admin/hosts/{id}`. A 404 is also the answer to a repeat that had already succeeded (D-408). */
+export function removeHost(hostId: string): Promise<HostOutcome<{ retiredFile: string }>> {
+  return call("DELETE", pathOf(hostId), undefined, (body) => (isRecord(body) && typeof body.retiredFile === "string" ? { retiredFile: body.retiredFile } : null));
 }

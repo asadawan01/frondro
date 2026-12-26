@@ -12,6 +12,7 @@ import { SessionProvider } from "@/lib/session";
 import type { Me } from "@/types/api";
 import type { HostStatusReasonType, HostStatusValueType } from "@/types/envelopes";
 import { hostStatusText } from "@/ui/feedback";
+import { upgradeCommand } from "@/lib/installCommand";
 
 import { HostSummary } from "./HostSummary";
 import type { FetchArchived } from "./RemovedContainers";
@@ -164,6 +165,51 @@ describe("HostSummary's host state", () => {
     expect(panel()?.getAttribute("data-state")).toBe("differs");
     version(CENTRAL);
     expect(panel()).toBeNull();
+  });
+
+  // W24-U2 (L2-M5-W24, AC4; D11, D12) — the host page asks for the admin list once, whatever the version
+  // does, and only where a panel shows. Central's own agent gets none; a failed read leaves M4's steps open.
+  it("W24-U2 — the host page reads the admin list once and shows the one command, its reason, or no panel", async () => {
+    const enrollment = { url: "https://192.0.2.10:8443", pin: `sha256//${"B".repeat(43)}=`, problem: "" };
+    const list = (hostId: string, protection = ""): Response =>
+      Response.json({
+        version: 1,
+        hosts: [{ hostId, name: "n", description: "", state: "active", holdsOwnKey: true, protected: protection, identityIssuedAt: "2026-12-01T00:00:00Z", token: null, actions: ["edit"], cliHint: "", rotation: null }],
+        tokenTtlSeconds: 3600,
+        enrollment,
+      });
+    const down = (): Response => Response.json({ version: 1, error: "issuer_unavailable", message: "The issuer service does not answer.", changed: false }, { status: 503 });
+    type Role = Me["role"];
+    const rows: [why: string, role: Role, version: string, reply: () => Response, reads: number, panel: boolean, open: boolean | null, words: string][] = [
+      ["an admin", "admin", "v0.0.1", () => list(HOST), 1, true, false, upgradeCommand({ ...enrollment, hostId: HOST })],
+      ["a viewer", "viewer", "v0.0.1", () => list(HOST), 0, false, null, ""],
+      ["an equal version", "admin", CENTRAL, () => list(HOST), 0, false, null, ""],
+      ["central's own agent", "admin", "v0.0.1", () => list(HOST, "central_agent"), 1, false, null, ""],
+      ["the issuer down", "admin", "v0.0.1", down, 1, true, true, "The issuer service does not answer."],
+      ["not in the list", "admin", "v0.0.1", () => list(OTHER), 1, true, true, "This host is not in the list."],
+    ];
+    for (const [why, role, version, reply, reads, shown, open, words] of rows) {
+      const urls: string[] = [];
+      vi.stubGlobal("fetch", vi.fn((url: string) => (urls.push(url), url === "/api/admin/hosts" ? Promise.resolve(reply()) : new Promise<Response>(() => undefined))));
+      const page = (agentVersion: string): React.JSX.Element => (
+        <SessionProvider initialMe={{ ...VIEWER, role, centralVersion: CENTRAL }}>
+          <HostSummary host={makeHost(HOST, { agentVersion })} />
+        </SessionProvider>
+      );
+      const view = render(page(version));
+      const settle = (): Promise<void> => act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+      const asked = (): number => urls.filter((url) => url === "/api/admin/hosts").length;
+      await settle();
+      const panel = view.queryByTestId("upgrade-panel");
+      expect([asked(), panel !== null, panel?.querySelector("details")?.open ?? null], why).toEqual([reads, shown, open]);
+      expect(panel?.textContent ?? "", why).toContain(words);
+      if (reads === 1) {
+        for (const next of ["v0.0.2", CENTRAL, "v0.0.3"]) view.rerender(page(next));
+        await settle();
+        expect([asked(), view.queryByTestId("upgrade-panel") !== null], `${why}, after version changes`).toEqual([1, shown]);
+      }
+      view.unmount();
+    }
   });
 
   // W20-S2 (AC1, AC3; D7, D10, D12) — every role reads the Agent row; only an admin gets the badge.

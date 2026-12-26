@@ -148,6 +148,9 @@ export const DISPOSITION: Readonly<Record<string, Disposition>> = {
   "features/admin/EnrollSheet.tsx": { kind: "wired", owner: "L2-M5-W23" },
   "features/admin/hostRows.ts": { kind: "wired", owner: "L2-M5-W23" },
   "features/admin/useFirstHeartbeat.ts": { kind: "wired", owner: "L2-M5-W23" },
+  "features/admin/RotateSheet.tsx": { kind: "wired", owner: "L2-M5-W24" },
+  "features/admin/useBoundedReads.ts": { kind: "wired", owner: "L2-M5-W24" },
+  "features/hosts/HostUpgrade.tsx": { kind: "wired", owner: "L2-M5-W24" },
   // D8: gated today, flipped by the owner named here.
   "features/events/EventsPage.tsx": { kind: "roadmap", owner: "MVP-M4-W11" },
   // Deferred outright by MVP_SCOPE.md §4.

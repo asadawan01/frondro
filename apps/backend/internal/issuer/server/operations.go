@@ -209,6 +209,9 @@ func (s *Service) IssueToken(ctx context.Context, hostID string, restart bool) (
 				return refuse(issuer.CodeRotationWaiting, "a rotation of host %s waits to be finished: finish it, or set restart_rotation, "+
 					"which revokes its newer identity and cuts the host off if it already uses that", hostID)
 			}
+			if h.previousRevoked { // the restart would revoke the only live identity (spec L2-M5-W24 D33)
+				return refuse(issuer.CodeNotAllowed, "the rotation of host %s is already being finished: finish it, then make a new token", hostID)
+			}
 			if !h.ownKey() {
 				return refuse(issuer.CodeNeedsCLI, "hostctl started this rotation of host %s: finish it, or run hostctl rotate again after that", hostID)
 			}

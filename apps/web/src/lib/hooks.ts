@@ -12,8 +12,9 @@
  *    modules import them.
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
+import { isInsecureOrigin } from "@/lib/insecureOrigin";
 import { ApiError } from "@/types/api";
 
 export type Async<T> =
@@ -59,6 +60,15 @@ export function useNow(intervalMs = 5000): number {
     return () => window.clearInterval(id);
   }, [intervalMs]);
   return now;
+}
+
+const subscribeNothing = (): (() => void) => () => {};
+const browserOrigin = (): string => window.location.origin;
+const prerenderOrigin = (): string => "";
+
+/** `L2-M5-W23` D27, read so that the prerender and the first client render agree. */
+export function useInsecureOrigin(): boolean {
+  return isInsecureOrigin(useSyncExternalStore(subscribeNothing, browserOrigin, prerenderOrigin));
 }
 
 /** How many modal side panels hold the page's shortcuts (`L2-M3-W14` D10). */

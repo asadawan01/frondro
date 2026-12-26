@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/tls"
 	"encoding/json"
@@ -17,6 +18,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -29,6 +31,7 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nkeys"
 
+	"github.com/asadawan01/frondro/apps/backend/internal/agents"
 	"github.com/asadawan01/frondro/apps/backend/internal/authz"
 	"github.com/asadawan01/frondro/apps/backend/internal/enrollment"
 	"github.com/asadawan01/frondro/apps/backend/internal/issuer"
@@ -393,6 +396,174 @@ func TestHostManagementLifecycle(t *testing.T) {
 	}
 	if !slices.Equal(ours, theirs) {
 		t.Errorf("our operations and request IDs are %v, the issuer's %v; want the same", ours, theirs)
+	}
+}
+
+// TestFailedPushIsRetried (spec L2-M5-W24, T1): a Finish or a Remove that the NATS server did not take is still
+// offered by a new list, and the same request completes it once the server is set up again. In between, a new
+// token cannot revoke the only identity that a begun Finish has left (AC1 and D33 there).
+func TestFailedPushIsRetried(t *testing.T) {
+	const host, id = hostsPath + "/host_07", "host_07"
+	for _, op := range []struct{ name, method, path, state, actions, rotation string }{
+		{"finish", http.MethodPost, host + "/finish", "rotation_waiting", `["edit","finish","remove"]`, `{"restartedAt":null,"previousRevoked":true}`},
+		{"remove", http.MethodDelete, host, "removal_interrupted", `["remove"]`, `null`},
+	} {
+		t.Run(op.name, func(t *testing.T) {
+			state, natsPKI := statetest.New(t, "host_01", id), natstest.NewPKI(t)
+			nc := statetest.Serve(t, state, statetest.Options{PKI: natsPKI, WithoutSigningKey: true})
+			connect := func(creds []byte) error {
+				conn, err := nats.Connect(nc.URL, nats.UserCredentialBytes(creds), nats.RootCAs(natsPKI.CAFile), nats.NoReconnect())
+				if err == nil {
+					t.Cleanup(conn.Close)
+				}
+				return err
+			}
+			credsOf := func(name string) []byte {
+				t.Helper()
+				data, err := os.ReadFile(filepath.Join(state, "creds", name+".creds")) //nolint:gosec // G304: made by statetest
+				if err != nil {
+					t.Fatal(err)
+				}
+				return data
+			}
+			loadAccount := func() { // a revocation needs an APP client
+				t.Helper()
+				if err := connect(credsOf("backend")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			loadAccount()
+			k := newHostKit(t, realIssuer(t, state, nc.URL, natsPKI.CAFile, false, io.Discard))
+			listed := func() (view map[string]any, text string) {
+				t.Helper()
+				hosts, _ := k.mustAdmin(http.MethodGet, hostsPath, "", http.StatusOK)["hosts"].([]any)
+				for _, h := range hosts {
+					if h, _ := h.(map[string]any); h["hostId"] == id {
+						view = h
+					}
+				}
+				out, err := json.Marshal(view)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return view, string(out)
+			}
+			previous, newer := credsOf("agent-"+id), []byte(nil)
+			if op.name == "finish" {
+				token := fmt.Sprint(k.mustAdmin(http.MethodPost, host+"/token", `{"restartRotation":false}`, http.StatusCreated)["secret"])
+				public, seed := newKeyPair(t)
+				redeemed, err := k.fixture.deps.Issuer.Redeem(t.Context(), token, public)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if newer, err = jwt.FormatUserConfig(redeemed.JWT, []byte(seed)); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			failed := k.mustAdmin(op.method, op.path, "", http.StatusServiceUnavailable)
+			if failed["error"] != "not_applied" || failed["changed"] != true || !strings.Contains(fmt.Sprint(failed["message"]), "Run make down, then make up, then repeat this") {
+				t.Errorf("the failed push answered %v; want not_applied, changed, with the remedy", failed)
+			}
+			stillOffered := func() string {
+				t.Helper()
+				view, text := listed()
+				actions, _ := json.Marshal(view["actions"])
+				var rotation any
+				if err := json.Unmarshal([]byte(op.rotation), &rotation); err != nil {
+					t.Fatal(err)
+				}
+				if view["state"] != op.state || string(actions) != op.actions || !reflect.DeepEqual(view["rotation"], rotation) {
+					t.Errorf("the list has %s; want %s with %s and the rotation %s", text, op.state, op.actions, op.rotation)
+				}
+				return text
+			}
+			before := stillOffered()
+			if op.name == "finish" {
+				if got := k.mustAdmin(http.MethodPost, host+"/token", `{"restartRotation":true}`, http.StatusConflict); got["error"] != "not_allowed" || got["changed"] != false {
+					t.Errorf("a restart of a rotation that is being finished answered %v; want not_allowed and no change", got)
+				}
+				if after := stillOffered(); after != before {
+					t.Errorf("the refused restart changed the host from %s to %s", before, after)
+				}
+			}
+
+			nc = nc.Recreate(t, state, statetest.Options{PKI: natsPKI}) // make down, make up
+			loadAccount()
+			k.fixture.deps.Issuer = realIssuer(t, state, nc.URL, natsPKI.CAFile, false, io.Discard)
+			done := k.mustAdmin(op.method, op.path, "", http.StatusOK)
+			if done["retiredFile"] != "creds/agent-host_07.creds" {
+				t.Errorf("the retired file is %v; want the bundle's", done["retiredFile"])
+			}
+			if connect(previous) == nil {
+				t.Error("NATS still accepts the revoked identity")
+			}
+			view, text := listed()
+			if op.name == "remove" {
+				if again := k.mustAdmin(op.method, op.path, "", http.StatusNotFound); view != nil || again["error"] != "not_found" {
+					t.Errorf("after the removal the list has %s and a repeat answers %v", text, again)
+				}
+				return
+			}
+			if rotation, there := view["rotation"]; view["state"] != "active" || !there || rotation != nil || !reflect.DeepEqual(done["host"], view) {
+				t.Errorf("finish answered %v and the list has %s; want both active, without a rotation", done["host"], text)
+			}
+			if err := connect(newer); err != nil {
+				t.Errorf("NATS refuses the new identity: %v", err)
+			}
+		})
+	}
+}
+
+// heartbeats plays the backend's record of one agent.
+type heartbeats map[string]agents.Liveness
+
+func (h heartbeats) Get(hostID string) (agents.Liveness, bool) {
+	rec, ok := h[hostID]
+	return rec, ok
+}
+
+// TestRotationSignal (spec L2-M5-W24, T2): a host has restarted only when a new session replaced another one
+// after its identity was issued. Whatever else the backend saw, or missed, leaves restartedAt null (AC2, D2).
+func TestRotationSignal(t *testing.T) {
+	issued := time.Date(2026, 12, 25, 10, 0, 0, 0, time.UTC)
+	session := func(first, last time.Duration) agents.Session { // seconds after the issue
+		return agents.Session{ID: "a session", FirstReceivedAt: issued.Add(first * time.Second), LastReceivedAt: issued.Add(last * time.Second)}
+	}
+	seen := func(sessions ...agents.Session) AgentRecords {
+		return heartbeats{"host_03": agents.Liveness{HostID: "host_03", Sessions: sessions}}
+	}
+	const none = `{"restartedAt":null,"previousRevoked":false}`
+	for _, r := range []struct {
+		name    string
+		state   string // rotation_waiting when empty
+		records AgentRecords
+		want    string
+	}{
+		{"no source of records", "", nil, none},
+		{"no record", "", heartbeats{}, none},
+		{"one new session: the backend restarted", "", seen(session(30, 90)), none},
+		{"old, then new", "", seen(session(30, 90), session(-600, 20)), `{"restartedAt":"2026-12-25T10:00:30Z","previousRevoked":false}`},
+		{"both before the issue", "", seen(session(-60, 90), session(-600, -70)), none},
+		{"new within the issue's second", "", seen(session(1, 90), session(-600, 0)), none},
+		{"two agents at once", "", seen(session(30, 90), session(-600, 85)), none},
+		{"no rotation", "active", seen(session(30, 90), session(-600, 20)), `null`},
+	} {
+		host := fmt.Sprintf(`{"host_id":"host_03","name":"n","description":"","state":%q,"holds_own_key":true,"protected":"","identity_issued_at":"2026-12-25T10:00:00Z","actions":["edit"],"cli_hint":"","previous_revoked":false}`,
+			cmp.Or(r.state, "rotation_waiting"))
+		k := newHostKit(t, clientOf(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodPatch {
+				_, _ = io.WriteString(w, `{"host":`+host+`}`)
+				return
+			}
+			_, _ = io.WriteString(w, `{"hosts":[`+host+`],"token_ttl_seconds":3600}`)
+		})))
+		k.fixture.deps.AgentRecords = r.records
+		for _, call := range []struct{ method, path, body string }{{http.MethodGet, "", ""}, {http.MethodPatch, "/host_03", `{"name":"n","description":""}`}} {
+			if status, text := k.admin(call.method, hostsPath+call.path, call.body); status != http.StatusOK || !strings.Contains(text, `"rotation":`+r.want+`}`) {
+				t.Errorf("%s: %s: %d %s; want the rotation %s", r.name, call.method, status, text, r.want)
+			}
+		}
 	}
 }
 

@@ -71,7 +71,8 @@ type Host struct {
 	IdentityIssuedAt *time.Time `json:"identity_issued_at,omitempty"` // of the host's current identity; nil while pending
 	Token            *TokenInfo `json:"token,omitempty"`              // nil when there is none, or a void one
 	Actions          []Action   `json:"actions"`
-	CLIHint          string     `json:"cli_hint"` // set only in needs_cli
+	CLIHint          string     `json:"cli_hint"`         // set only in needs_cli
+	PreviousRevoked  bool       `json:"previous_revoked"` // in rotation_waiting: a Finish has begun, its revocation is saved
 }
 
 // TokenInfo describes a token that was not used yet. The token itself is not known to anybody any more.

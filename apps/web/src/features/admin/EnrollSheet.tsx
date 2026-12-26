@@ -14,13 +14,12 @@
  */
 
 import { Check, CircleCheck, LoaderCircle, Server } from "lucide-react";
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 
 import { createHost, issueHostToken, type HostFailure } from "@/lib/api/adminHosts";
 import type { AdminHost, AdminHostList } from "@/lib/api/types";
 import { formatDateTime } from "@/lib/format";
-import { useNow } from "@/lib/hooks";
-import { isInsecureOrigin } from "@/lib/insecureOrigin";
+import { useInsecureOrigin, useNow } from "@/lib/hooks";
 import { enrollCommand, LOG_HISTORY } from "@/lib/installCommand";
 import { Segmented } from "@/ui/controls";
 import { Banner, HostBadge } from "@/ui/feedback";
@@ -32,15 +31,6 @@ import { useFirstHeartbeat, type Wait } from "./useFirstHeartbeat";
 
 /** A stable no-op, so the sheet's Escape and scrim handlers close nothing. */
 const IGNORE = (): void => {};
-
-const subscribeNothing = (): (() => void) => () => {};
-const browserOrigin = (): string => window.location.origin;
-const prerenderOrigin = (): string => "";
-
-/** D27, read so that the prerender and the first client render agree. */
-export function useInsecureOrigin(): boolean {
-  return isInsecureOrigin(useSyncExternalStore(subscribeNothing, browserOrigin, prerenderOrigin));
-}
 
 /**
  * Focus goes back to the control that opened the sheet, or to `fallback` when that is gone or can no
@@ -178,17 +168,7 @@ export function EnrollSheet({ mode, enrollment, tokenTtlSeconds, fallbackFocus, 
       }
       footer={footer}
     >
-      <ol className="adm-steps" aria-label="Progress">
-        {STEPS.map((label, i) => (
-          <li key={label} className="row grow" style={{ flex: i === STEPS.length - 1 ? "none" : undefined }}>
-            <span className={`adm-step ${i === step ? "is-current" : i < step ? "is-done" : ""}`} aria-current={i === step ? "step" : undefined}>
-              <span className="adm-step__num">{i < step ? <Check /> : i + 1}</span>
-              {label}
-            </span>
-            {i < STEPS.length - 1 && <span className="adm-step__rule" />}
-          </li>
-        ))}
-      </ol>
+      <StepList steps={STEPS} current={step} />
 
       {step === 0 && (
         <div className="adm-form">
@@ -268,6 +248,23 @@ export function EnrollSheet({ mode, enrollment, tokenTtlSeconds, fallbackFocus, 
 
       {step === 2 && issued !== null && <WaitStep issued={issued} wait={wait} heading={stepHeading} />}
     </Sheet>
+  );
+}
+
+/** Where the sheet is, in words and numbers. `RotateSheet` shows its own three steps with it. */
+export function StepList({ steps, current }: { steps: readonly string[]; current: number }): React.JSX.Element {
+  return (
+    <ol className="adm-steps" aria-label="Progress">
+      {steps.map((label, i) => (
+        <li key={label} className="row grow" style={{ flex: i === steps.length - 1 ? "none" : undefined }}>
+          <span className={`adm-step ${i === current ? "is-current" : i < current ? "is-done" : ""}`} aria-current={i === current ? "step" : undefined}>
+            <span className="adm-step__num">{i < current ? <Check /> : i + 1}</span>
+            {label}
+          </span>
+          {i < steps.length - 1 && <span className="adm-step__rule" />}
+        </li>
+      ))}
+    </ol>
   );
 }
 

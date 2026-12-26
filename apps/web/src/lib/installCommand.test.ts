@@ -10,7 +10,7 @@ import { INSTALL_COMMAND } from "./installCommand";
 const COMMAND_FILE = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "backend", "internal", "install", "command.txt");
 
 describe("the install command mirror (L2-M5-W23)", () => {
-  // W23-U1 (AC1; D5, D35) — the mirror equals the pinned file, all three uses, in order; every line is paste-safe.
+  // W23-U1 (AC1; D5, D35) — the mirror equals the pinned file, all four uses, in order; every line is paste-safe.
   it("W23-U1 — INSTALL_COMMAND equals command.txt; every line is short and has no '#'", () => {
     const uses: Record<string, string[]> = {};
     for (const raw of readFileSync(COMMAND_FILE, "utf8").replace(/\r/g, "").split("\n")) {

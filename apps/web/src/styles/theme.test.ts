@@ -210,6 +210,8 @@ export const THEMED_SOURCES = [
   "src/features/hosts/UpgradePanel.tsx",
   // L2-M5-W23: the promoted host management page and its Add Host sheet.
   "src/features/admin/AgentsPage.tsx", "src/features/admin/EnrollSheet.tsx",
+  // L2-M5-W24: its Rotate sheet, and the host page's mount of the upgrade panel.
+  "src/features/admin/RotateSheet.tsx", "src/features/hosts/HostUpgrade.tsx",
 ];
 
 /** TSX with markup that scope §4.1 keeps behind the roadmap switch, unredesigned (§3.5.10 :259; L2-M3-X05 D6). */

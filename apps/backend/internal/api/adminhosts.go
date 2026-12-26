@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/asadawan01/frondro/apps/backend/internal/agents"
 	"github.com/asadawan01/frondro/apps/backend/internal/auth"
 	"github.com/asadawan01/frondro/apps/backend/internal/enrollment"
 	"github.com/asadawan01/frondro/apps/backend/internal/issuer"
@@ -87,9 +88,11 @@ type adminHostHandlers struct {
 	log     *slog.Logger
 	issuer  *issuer.Client      // nil → 503 host_management_off
 	central *enrollment.Central // nil → 503 host_management_off
+	agents  AgentRecords        // nil → no rotation has a restart
 }
 
-// adminHostView is a host as the browser sees it: exactly these keys, every value the issuer's.
+// adminHostView is a host as the browser sees it: exactly these keys, every value the issuer's but
+// Rotation.RestartedAt.
 type adminHostView struct {
 	HostID           string            `json:"hostId"`
 	Name             string            `json:"name"`
@@ -101,6 +104,14 @@ type adminHostView struct {
 	Token            *hostTokenView    `json:"token"`
 	Actions          []issuer.Action   `json:"actions"` // never nil
 	CLIHint          string            `json:"cliHint"`
+	Rotation         *rotationView     `json:"rotation"` // null except in rotation_waiting
+}
+
+// rotationView is what the page needs to offer Finish. RestartedAt is this backend's own observation, the
+// one value here that is not the issuer's.
+type rotationView struct {
+	RestartedAt     *string `json:"restartedAt"`     // first heartbeat of the session that replaced another one after the identity was issued
+	PreviousRevoked bool    `json:"previousRevoked"` // a Finish has begun
 }
 
 type hostTokenView struct {
@@ -173,7 +184,7 @@ func (h *adminHostHandlers) list(w http.ResponseWriter, r *http.Request) {
 	}
 	views := make([]adminHostView, 0, len(out.Hosts))
 	for _, host := range out.Hosts {
-		views = append(views, adminHostViewOf(host))
+		views = append(views, h.view(host))
 	}
 	writeJSON(w, http.StatusOK, hostListBody{Version: ResponseVersion, Hosts: views, TokenTTLSeconds: out.TokenTTLSeconds,
 		Enrollment: enrollmentView{URL: h.central.URL, Pin: h.central.Pin, Problem: h.central.Problem}})
@@ -210,7 +221,7 @@ func (h *adminHostHandlers) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.ok()
-	writeJSON(w, http.StatusCreated, hostCreatedBody{Version: ResponseVersion, Host: adminHostViewOf(*out.Host), Kind: issuer.KindEnroll,
+	writeJSON(w, http.StatusCreated, hostCreatedBody{Version: ResponseVersion, Host: h.view(*out.Host), Kind: issuer.KindEnroll,
 		Secret: out.Token.Reveal(), ExpiresAt: hostTime(out.ExpiresAt)})
 }
 
@@ -233,7 +244,7 @@ func (h *adminHostHandlers) edit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.ok()
-	writeJSON(w, http.StatusOK, hostEditedBody{Version: ResponseVersion, Host: adminHostViewOf(host)})
+	writeJSON(w, http.StatusOK, hostEditedBody{Version: ResponseVersion, Host: h.view(host)})
 }
 
 // newToken is POST /api/v1/admin/hosts/{hostId}/token: on a registered host it starts a rotation.
@@ -284,7 +295,7 @@ func (h *adminHostHandlers) cancel(w http.ResponseWriter, r *http.Request) {
 func (h *adminHostHandlers) finish(w http.ResponseWriter, r *http.Request) {
 	h.withoutBody(w, r, opFinish, func(ctx context.Context, hostID string) (any, error) {
 		out, err := h.issuer.Finish(ctx, hostID)
-		return hostFinishedBody{Version: ResponseVersion, Host: adminHostViewOf(out.Host), RetiredFile: out.RetiredFile}, err
+		return hostFinishedBody{Version: ResponseVersion, Host: h.view(out.Host), RetiredFile: out.RetiredFile}, err
 	})
 }
 
@@ -376,17 +387,43 @@ func decodeHostBody(w http.ResponseWriter, r *http.Request, v any, complete func
 	return false
 }
 
-func adminHostViewOf(h issuer.Host) adminHostView {
-	v := adminHostView{HostID: h.HostID, Name: h.Name, Description: h.Description, State: h.State, HoldsOwnKey: h.HoldsOwnKey,
-		Protected: h.Protected, Actions: append([]issuer.Action{}, h.Actions...), CLIHint: h.CLIHint}
-	if h.IdentityIssuedAt != nil {
-		at := hostTime(*h.IdentityIssuedAt)
+// view is host for the browser. Every answer with a host uses it, so that none of them loses the rotation.
+func (h *adminHostHandlers) view(host issuer.Host) adminHostView {
+	v := adminHostView{HostID: host.HostID, Name: host.Name, Description: host.Description, State: host.State, HoldsOwnKey: host.HoldsOwnKey,
+		Protected: host.Protected, Actions: append([]issuer.Action{}, host.Actions...), CLIHint: host.CLIHint}
+	if host.IdentityIssuedAt != nil {
+		at := hostTime(*host.IdentityIssuedAt)
 		v.IdentityIssuedAt = &at
 	}
-	if h.Token != nil {
-		v.Token = &hostTokenView{Kind: h.Token.Kind, IssuedAt: hostTime(h.Token.IssuedAt), ExpiresAt: hostTime(h.Token.ExpiresAt), Expired: h.Token.Expired}
+	if t := host.Token; t != nil {
+		v.Token = &hostTokenView{Kind: t.Kind, IssuedAt: hostTime(t.IssuedAt), ExpiresAt: hostTime(t.ExpiresAt), Expired: t.Expired}
+	}
+	if host.State == issuer.StateRotationWaiting {
+		v.Rotation = &rotationView{PreviousRevoked: host.PreviousRevoked}
+		if h.agents != nil && host.IdentityIssuedAt != nil {
+			if rec, ok := h.agents.Get(host.HostID); ok {
+				if began, ok := restartedSince(rec, *host.IdentityIssuedAt); ok {
+					at := hostTime(began)
+					v.Rotation.RestartedAt = &at
+				}
+			}
+		}
 	}
 	return v
+}
+
+// issuedMargin covers the whole seconds of an identity's issue time.
+const issuedMargin = time.Second
+
+// restartedSince returns when the agent's newest session began, if it replaced another session after issued.
+// It shows a restart, not which identity the agent uses (spec L2-M5-W24 D2, D3). A backend that started later
+// knows one session only, and one session proves nothing. Two that overlap are two agents.
+func restartedSince(rec agents.Liveness, issued time.Time) (time.Time, bool) {
+	if len(rec.Sessions) < 2 { // newest LastReceivedAt first, so [1] speaks for all others
+		return time.Time{}, false
+	}
+	began := rec.Sessions[0].FirstReceivedAt
+	return began, began.After(issued.Add(issuedMargin)) && rec.Sessions[1].LastReceivedAt.Before(began)
 }
 
 func hostTime(t time.Time) string { return t.UTC().Format(time.RFC3339) }
