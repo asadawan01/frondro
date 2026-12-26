@@ -15,7 +15,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -380,6 +382,120 @@ func TestHostManagementLifecycle(t *testing.T) {
 	}
 	if !slices.Equal(ours, theirs) {
 		t.Errorf("our operations and request IDs are %v, the issuer's %v; want the same", ours, theirs)
+	}
+}
+
+// buildAgent builds the agent's own binary: Go's internal rule keeps its packages out of this test, and a binary
+// notices when either side changes the contract (spec L2-M5-A02 D13).
+func buildAgent(t *testing.T) string {
+	t.Helper()
+	bin := filepath.Join(t.TempDir(), "agent")
+	if runtime.GOOS == "windows" {
+		bin += ".exe"
+	}
+	cmd := exec.Command("go", "build", "-o", bin, "./apps/agent/cmd/agent") //nolint:gosec // G204: a fixed command, writing under t.TempDir()
+	cmd.Dir = filepath.Join("..", "..", "..", "..")
+	cmd.Env = append(os.Environ(), "GOPROXY=off")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("building the agent: %v\n%s", err, out)
+	}
+	return bin
+}
+
+// TestAgentBinaryEnrollsThroughTheListener (spec L2-M5-A02, T6): `agent enroll`, as built, enrolls and rotates a
+// host through the real listener and the real issuer; NATS accepts both identities, and a used token changes
+// nothing (AC5 there).
+func TestAgentBinaryEnrollsThroughTheListener(t *testing.T) {
+	bin := buildAgent(t)
+	state, natsPKI := statetest.New(t, "host_01"), natstest.NewPKI(t)
+	nc := statetest.Serve(t, state, statetest.Options{PKI: natsPKI})
+	connect := func(file string) error {
+		conn, err := nats.Connect(nc.URL, nats.UserCredentials(file), nats.RootCAs(natsPKI.CAFile), nats.NoReconnect())
+		if err == nil {
+			t.Cleanup(conn.Close)
+		}
+		return err
+	}
+	if err := connect(filepath.Join(state, "creds", "backend.creds")); err != nil { // loads the account
+		t.Fatal(err)
+	}
+	issuerLogs := &hostLogs{}
+	k := newHostKit(t, realIssuer(t, state, nc.URL, natsPKI.CAFile, false, issuerLogs))
+	base, dir := "https://"+k.listen(), t.TempDir()
+	var output string // of every run
+	var secrets []string
+	enroll := func(token string) (int, string) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, bin, "enroll", "-url", base, "-pin", k.central.Pin, "-dir", dir, "-docker-gid", "999") //nolint:gosec // G204: the binary built above
+		cmd.Dir, cmd.Stdin = dir, strings.NewReader(token+"\n")
+		out, err := cmd.CombinedOutput()
+		var exit *exec.ExitError
+		if err != nil && !errors.As(err, &exit) {
+			t.Fatal(err)
+		}
+		output += string(out)
+		return cmd.ProcessState.ExitCode(), string(out)
+	}
+	files := func() map[string]string {
+		t.Helper()
+		out := map[string]string{}
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range entries {
+			data, err := os.ReadFile(filepath.Join(dir, e.Name())) //nolint:gosec // G304: written by the command under t.TempDir()
+			if err != nil {
+				t.Fatal(err)
+			}
+			out[e.Name()] = string(data)
+		}
+		return out
+	}
+	const credsFile = "agent-host_07.creds" //nolint:gosec // G101: a file name
+	accepted := func() (publicKey string) {
+		t.Helper()
+		data := []byte(files()[credsFile])
+		kp, err := jwt.ParseDecoratedUserNKey(data)
+		if err != nil {
+			t.Fatal("the .creds holds no seed")
+		}
+		seed, _ := kp.Seed()
+		userJWT, _ := jwt.ParseDecoratedJWT(data)
+		secrets = append(secrets, string(seed), userJWT)
+		if err := connect(filepath.Join(dir, credsFile)); err != nil {
+			t.Errorf("NATS refuses the identity: %v", err)
+		}
+		publicKey, _ = kp.PublicKey()
+		return publicKey
+	}
+
+	first := fmt.Sprint(k.mustAdmin(http.MethodPost, hostsPath, `{"hostId":"host_07","name":"Web 7","description":""}`, http.StatusCreated)["secret"])
+	secrets = append(secrets, first)
+	if code, out := enroll(first); code != 0 || !strings.Contains(out, "host host_07 is enrolled") {
+		t.Fatalf("the first run exited %d\n%s", code, out)
+	}
+	firstKey, enrolled := accepted(), files()
+	if len(enrolled) != 3 || !strings.Contains(enrolled["agent.env"], "\nHOST_ID=host_07\n") {
+		t.Errorf("the directory holds %v; want three files, with agent.env for host_07", slices.Sorted(maps.Keys(enrolled)))
+	}
+	if code, out := enroll(first); code != 1 || !strings.Contains(out, "Central refused the token") || !maps.Equal(enrolled, files()) {
+		t.Errorf("the used token: exit %d; want 1, a refusal and an unchanged directory\n%s", code, out)
+	}
+	second := fmt.Sprint(k.mustAdmin(http.MethodPost, hostsPath+"/host_07/token", `{"restartRotation":false}`, http.StatusCreated)["secret"])
+	secrets = append(secrets, second)
+	if code, out := enroll(second); code != 0 || !strings.Contains(out, "host host_07 has a new identity") {
+		t.Fatalf("the rotation exited %d\n%s", code, out)
+	}
+	if accepted() == firstKey || files()["agent.env"] != enrolled["agent.env"] {
+		t.Error("the rotation kept the key, or changed agent.env")
+	}
+	for _, secret := range secrets {
+		if len(secret) < 40 || strings.Contains(output+k.logs.String()+issuerLogs.String(), secret) {
+			t.Error("an output or a log line holds a token, a seed or a JWT, or the test did not record it")
+		}
 	}
 }
 

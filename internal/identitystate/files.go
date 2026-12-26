@@ -8,7 +8,8 @@
 // Only Begin returns a Session, and only a Session changes the state, so a change without the lock
 // does not compile (D19). The package never imports packages/logging, prints, reads an environment
 // variable or runs a command: its caller reports what a method returns or hands to a report function.
-// It is, with hostctl and tests, the only user of github.com/nats-io/jwt/v2 and nkeys.
+// It uses github.com/nats-io/jwt/v2 and nkeys, as do hostctl, the issuer's server, tests, and
+// apps/agent/internal/security, which makes a host's own key and never signs an identity.
 package identitystate
 
 import (

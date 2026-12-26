@@ -314,7 +314,7 @@ var (
 
 // Config is the agent's validated configuration.
 type Config struct {
-	HostID, AgentID        string   // AgentID = HostID: enrollment is cut (spec D9)
+	HostID, AgentID        string   // AgentID = HostID: the host id is the agent id (spec D9)
 	NATSURLs               []string // NATS_URL split on ",", trimmed, empties dropped
 	CredsFile              string   // NATS_CREDS_FILE: the identity's .creds path (spec L1-M1-X04 D7)
 	TLSCert, TLSKey, TLSCA string
