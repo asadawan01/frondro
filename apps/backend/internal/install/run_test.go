@@ -3,6 +3,7 @@ package install
 import (
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -32,8 +33,9 @@ func TestScriptRefusesTheMachine(t *testing.T) {
 
 		{name: "a tool is missing", want: "docker is not installed", setup: func(m *machine) {
 			bin := m.t.TempDir()
-			for _, tool := range []string{"sh", "cat", "env", "rm"} {
-				writeTool(m.t, bin, tool, `PATH=/usr/bin:/bin exec `+tool+` "$@"`)
+			// Full paths, and PATH stays as it is: /usr/bin may hold the machine's own docker and curl.
+			for _, tool := range []string{"/bin/sh", "/bin/cat", "/usr/bin/env", "/bin/rm"} {
+				writeTool(m.t, bin, path.Base(tool), `exec `+tool+` "$@"`)
 			}
 			writeTool(m.t, bin, "curl", fakeCurl)
 			m.path = posixPath(m.t, m.sh, bin)

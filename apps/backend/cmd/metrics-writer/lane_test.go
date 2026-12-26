@@ -14,7 +14,8 @@ import (
 )
 
 // settles records, in order, each state publish of host and each Ack or Term the writer sends,
-// as the admin connection sees them (InProgress is ignored).
+// as the admin connection sees them (InProgress is ignored). Both subscriptions feed one channel, which keeps
+// the order of the connection; two callbacks would run in two goroutines, in either order.
 type settles struct {
 	mu     sync.Mutex
 	events []string
@@ -33,21 +34,29 @@ func watch(t *testing.T, h *harness, host string) *settles {
 		}
 	}
 	kv, _ := subjects.MetricsStateSubject(host)
-	for subj, cb := range map[string]nats.MsgHandler{
-		kv: func(*nats.Msg) { add("publish") },
-		"$JS.ACK." + StreamMetrics + "." + ConsumerWriter + ".>": func(m *nats.Msg) {
-			switch string(m.Data) {
-			case "+ACK", "":
-				add("ack")
-			case "+TERM":
-				add("term")
-			}
-		},
-	} {
-		if _, err := h.admin.Subscribe(subj, cb); err != nil {
+	msgs := make(chan *nats.Msg, 4096)
+	for _, subj := range []string{kv, "$JS.ACK." + StreamMetrics + "." + ConsumerWriter + ".>"} {
+		if _, err := h.admin.ChanSubscribe(subj, msgs); err != nil {
 			t.Fatal(err)
 		}
 	}
+	go func() {
+		for {
+			select {
+			case <-t.Context().Done():
+				return
+			case m := <-msgs:
+				switch data := string(m.Data); {
+				case m.Subject == kv:
+					add("publish")
+				case data == "+ACK" || data == "":
+					add("ack")
+				case data == "+TERM":
+					add("term")
+				}
+			}
+		}
+	}()
 	if err := h.admin.Flush(); err != nil {
 		t.Fatal(err)
 	}
@@ -113,6 +122,7 @@ func TestAckWaitsForDurability(t *testing.T) {
 	}
 	close(release)
 	await(t, 3*time.Second, "the ack once a probe after 2xx + W returns", func() bool { return r.written("host_a") == 1 })
+	await(t, 3*time.Second, "the ack on the wire", func() bool { _, ok := seen.first("ack"); return ok })
 	if order := seen.order(); len(order) < 2 || order[0] != "publish" || order[len(order)-1] != "ack" {
 		t.Errorf("publish and ack order %v; want the document's publish before the ack", order)
 	}
@@ -146,6 +156,7 @@ func TestEpochChangeReimports(t *testing.T) {
 	store.SetUsage(metricstore.Raw, metricstore.Usage{StartUnix: 2000})
 	await(t, 5*time.Second, "the ack", func() bool { return r.written("host_a") == 1 })
 	ims := store.importsOf("host_a")
+	await(t, 3*time.Second, "the ack on the wire", func() bool { _, ok := seen.first("ack"); return ok })
 	ack, _ := seen.first("ack")
 	switch {
 	case len(ims) != 2:
@@ -216,6 +227,7 @@ func TestStoreOutageHoldsAndRetries(t *testing.T) {
 	await(t, 5*time.Second, "the refused batch terminated", func() bool {
 		return r.m.BatchesRejectedTotal.With("host_c", string(ReasonStoreRefused)).Value() == 1
 	})
+	await(t, 3*time.Second, "the Term on the wire", func() bool { _, ok := seen.first("term"); return ok })
 	if order := seen.order(); len(order) < 2 || order[0] != "publish" || order[len(order)-1] != "term" {
 		t.Errorf("events %v; want the document's publish before the Term", order)
 	}

@@ -137,7 +137,9 @@ func TestImageDownloadLimits(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_ = plain.(*net.TCPConn).SetReadBuffer(4 << 10)
+		// Small against the image. Not smaller than a loopback segment (64 KiB): Linux would then send a few KiB
+		// for each probe of the closed window, and the full download would take minutes.
+		_ = plain.(*net.TCPConn).SetReadBuffer(256 << 10)
 		conn := tls.Client(plain, &tls.Config{InsecureSkipVerify: true}) //nolint:gosec // G402: only the limits matter here
 		t.Cleanup(func() { _ = conn.Close() })
 		_ = conn.SetDeadline(time.Now().Add(30 * time.Second))

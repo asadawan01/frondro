@@ -47,6 +47,8 @@ func TestFloodedHostDoesNotStallAnother(t *testing.T) {
 		return r.m.LinesWrittenTotal.With("host_a").Value() == 1200
 	})
 	exactlyOnceInOrder(t, "host A", store.postedKeys("host_a", markKey{cid(1), "stdout"}), keysOf(aKeys))
+	// The writer counts a batch when it sends the ack; the server takes it a moment later.
+	await(t, 10*time.Second, "the server to take every ack", func() bool { return h.consumerInfo().NumAckPending == 0 })
 	if info := h.consumerInfo(); info.NumAckPending != 0 || info.NumRedelivered != 0 {
 		t.Errorf("consumer: %d pending, %d redelivered; want 0 and 0", info.NumAckPending, info.NumRedelivered)
 	}
@@ -100,6 +102,7 @@ func TestStoreOutageHoldsThenWritesInOrder(t *testing.T) {
 			for mk, es := range want {
 				exactlyOnceInOrder(t, mk.container[60:], store.postedKeys("host_a", mk), keysOf(es))
 			}
+			await(t, 10*time.Second, "the server to take every ack", func() bool { return h.consumerInfo().NumAckPending == 0 })
 			if info := h.consumerInfo(); info.NumAckPending != 0 || info.NumRedelivered != 0 {
 				t.Errorf("after: %d pending, %d redelivered; want 0 and 0", info.NumAckPending, info.NumRedelivered)
 			}
