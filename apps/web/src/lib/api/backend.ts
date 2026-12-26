@@ -4,12 +4,13 @@
  * `BACKEND_ORIGIN` and the session cookie never enter a client bundle (invariant 2).
  *
  * `backend.ts` is the single place the proxy timeouts and the cookie plumbing live (D5), so
- * neither can drift across the twenty-two `app/api/**` relays: twenty-one same-origin for the browser
+ * neither can drift across the twenty-six `app/api/**` relays: twenty-five same-origin for the browser
  * (`L1-M4-W03` D1 added `hosts/[hostId]`, `L1-M5-W13` the stats window, `L1-M7-W15` the two admin
  * relays, `L1-M9-W17` the three `…/logs` history relays and `hosts/[hostId]/archived-containers`,
  * `L1-M9-W21` `admin/archive/status`, `L1-M9-W22` `logs/search` and `logs/histogram`, `L1-M9-B28`
  * `admin/hosts/[hostId]/containers/[containerId]/logs`, `L2-M2-W01` `…/stats/history`, `L2-M2-W03`
- * `admin/metrics/status`) and the bearer-only `mcp` (`L1-M6-W14`, via `backendPassThrough`).
+ * `admin/metrics/status`, `L2-M5-W23` the four of `admin/hosts`: the list, one host, `…/token` and
+ * `…/cancel`) and the bearer-only `mcp` (`L1-M6-W14`, via `backendPassThrough`).
  */
 
 import { ErrorCode, RESPONSE_VERSION } from "./types";
@@ -37,6 +38,14 @@ export const HISTORY_TIMEOUT_MS = 35_000;
  * 15 min `exportMaxDuration` (`history/history.go:30`) plus its 30 s write window.
  */
 export const EXPORT_TIMEOUT_MS = 960_000;
+
+/**
+ * `L2-M5-W23` D8: the admin host relays' bounds. The list lies above the issuer client's 20 s
+ * (`issuer/client.go` `shortLimit`), a change above the backend's 60 s write window
+ * (`api/adminhosts.go` `hostChangeWriteWindow`), so the backend's own answer arrives first.
+ */
+export const HOST_LIST_TIMEOUT_MS = 25_000;
+export const HOST_CHANGE_TIMEOUT_MS = 65_000;
 
 /**
  * The origin the route handlers proxy to. Server-side only — there is deliberately no

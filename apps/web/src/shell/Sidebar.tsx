@@ -229,29 +229,27 @@ export function Sidebar(): React.JSX.Element {
             )}
   
             {can("admin") && (
-              <Roadmap>
-                <div className="sidebar__section t-section">
-                  Administration
-                  <span className="spacer" />
-                  <ScopeTag scope="later" />
-                </div>
+              <>
+                <div className="sidebar__section t-section">Administration</div>
                 <Link href="/admin/hosts" className={item("/admin/hosts")}>
                   <Server />
                   Hosts &amp; Agents
                 </Link>
-                <Link href="/admin/users" className={item("/admin/users")}>
-                  <Users />
-                  Users &amp; Access
-                </Link>
-                <Link href="/admin/audit" className={item("/admin/audit")}>
-                  <ScrollText />
-                  Audit Log
-                </Link>
-                <Link href="/admin/health" className={item("/admin/health")}>
-                  <HeartPulse />
-                  System Health
-                </Link>
-              </Roadmap>
+                <Roadmap>
+                  <Link href="/admin/users" className={item("/admin/users")}>
+                    <Users />
+                    Users &amp; Access
+                  </Link>
+                  <Link href="/admin/audit" className={item("/admin/audit")}>
+                    <ScrollText />
+                    Audit Log
+                  </Link>
+                  <Link href="/admin/health" className={item("/admin/health")}>
+                    <HeartPulse />
+                    System Health
+                  </Link>
+                </Roadmap>
+              </>
             )}
           </nav>
         )}

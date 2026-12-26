@@ -79,22 +79,21 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
     const history: Item = { id: "history", group: "Go to", label: "History", icon: History, tile: "tile--purple", to: "/history" };
     // `L2-M3-W05` D10: under the SRE switch only, so with `SRE_AGENT_ADDR` blank no entry point renders.
     const sreAgent: Item[] = sre ? [{ id: "sre", group: "Go to", label: "SRE agent", icon: Bot, tile: "tile--purple", to: "/sre" }] : [];
-    const roadmapAdmin: Item[] = isRoadmapEnabled()
-      ? [
-          ...(can("admin")
-            ? [
-                { id: "a-hosts", group: "Go to", label: "Hosts & Agents", icon: Server, tile: "tile--orange", to: "/admin/hosts" },
-                { id: "a-users", group: "Go to", label: "Users & Access", icon: Users, tile: "tile--orange", to: "/admin/users" },
-                { id: "a-audit", group: "Go to", label: "Audit Log", icon: ScrollText, tile: "tile--orange", to: "/admin/audit" },
-                { id: "a-health", group: "Go to", label: "System Health", icon: HeartPulse, tile: "tile--orange", to: "/admin/health" },
-              ]
-            : []),
-        ]
-      : [];
-    const screens: Item[] = [overview, ...roadmapViews, history, ...sreAgent, ...roadmapAdmin, { id: "settings", group: "Go to", label: "Settings", icon: Settings, tile: "", to: "/settings" }];
+    // Wired since `L2-M5-W23` (L2 🔶19), so offered to admins with the switch off, in its old place.
+    const admin: Item[] = can("admin") ? [{ id: "a-hosts", group: "Go to", label: "Hosts & Agents", icon: Server, tile: "tile--orange", to: "/admin/hosts" }] : [];
+    const roadmapAdmin: Item[] =
+      isRoadmapEnabled() && can("admin")
+        ? [
+            { id: "a-users", group: "Go to", label: "Users & Access", icon: Users, tile: "tile--orange", to: "/admin/users" },
+            { id: "a-audit", group: "Go to", label: "Audit Log", icon: ScrollText, tile: "tile--orange", to: "/admin/audit" },
+            { id: "a-health", group: "Go to", label: "System Health", icon: HeartPulse, tile: "tile--orange", to: "/admin/health" },
+          ]
+        : [];
+    const screens: Item[] = [overview, ...roadmapViews, history, ...sreAgent, ...admin, ...roadmapAdmin, { id: "settings", group: "Go to", label: "Settings", icon: Settings, tile: "", to: "/settings" }];
     const all = [...hostItems, ...screens];
     const q = query.trim().toLowerCase();
-    if (!q) return [...hostItems, ...screens.slice(0, 4)];
+    // An admin has one live screen more, and Settings must stay in the list (`L2-M5-W23` D29).
+    if (!q) return [...hostItems, ...screens.slice(0, can("admin") ? 5 : 4)];
     return all.filter((i) => `${i.label} ${i.detail ?? ""}`.toLowerCase().includes(q)).slice(0, 12);
   }, [open, query, can, hosts, sre]);
 

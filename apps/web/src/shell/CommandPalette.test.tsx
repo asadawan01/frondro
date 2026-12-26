@@ -54,11 +54,13 @@ function listed(query: string): string[] {
 
 describe("Quick Open", () => {
   // W03-Q1 (L1-M4-W03 AC7; design §6.8 step 5) — the Overview and History (🔶22, L1-M9-W22) are wired,
-  // so Quick Open offers them with the switch off; every roadmap destination stays unlisted, because a
-  // result that answers not-found is worse than none. With the switch on the roadmap screens come back.
-  it("W03-Q1 — with the switch off Quick Open offers Overview and the wired History, and no roadmap destination", () => {
+  // so Quick Open offers them with the switch off, and Hosts & Agents to an admin (L2 🔶19, L2-M5-W23);
+  // every roadmap destination stays unlisted, because a result that answers not-found is worse than
+  // none. With the switch on the roadmap screens come back.
+  it("W03-Q1 — with the switch off Quick Open offers an admin the wired screens, and no roadmap destination", () => {
     const off: [query: string, labels: string[]][] = [
-      ["", ["Local Docker host", "Overview", "History", "Settings"]],
+      ["", ["Local Docker host", "Overview", "History", "Hosts & Agents", "Settings"]],
+      ["agents", ["Hosts & Agents"]],
       ["overview", ["Overview"]],
       ["events", []],
       ["history", ["History"]],
@@ -69,7 +71,7 @@ describe("Quick Open", () => {
 
     vi.stubEnv("NEXT_PUBLIC_ROADMAP_UI", "on");
     const on: [query: string, labels: string[]][] = [
-      ["", ["Local Docker host", "Overview", "Combined Logs", "Events", "History"]],
+      ["", ["Local Docker host", "Overview", "Combined Logs", "Events", "History", "Hosts & Agents"]],
       ["events", ["Events"]],
       ["history", ["History"]],
       ["combined", ["Combined Logs"]],
@@ -129,6 +131,6 @@ describe("Quick Open", () => {
     expect(factory.clients, "the palette opens no client of its own").toHaveLength(1);
 
     view.rerender(palette([h1], live));
-    expect(labels(), "the dropped host leaves the open palette").toEqual(["Primary", "Overview", "History", "Settings"]);
+    expect(labels(), "the dropped host leaves the open palette").toEqual(["Primary", "Overview", "History", "Hosts & Agents", "Settings"]);
   });
 });

@@ -102,28 +102,6 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.adm-posture {
-  display: grid;
-  gap: var(--s-3);
-  margin-top: var(--s-3);
-}
-.adm-posture li {
-  display: grid;
-  grid-template-columns: 18px minmax(0, 1fr);
-  column-gap: var(--s-2);
-  align-items: start;
-}
-.adm-posture svg {
-  width: 16px;
-  height: 16px;
-  margin-top: 1px;
-  color: var(--green-text);
-}
-.adm-posture small {
-  display: block;
-  color: var(--label-2);
-  font-size: var(--text-footnote);
-}
 
 /* Add Host: step indicator */
 .adm-steps {
@@ -187,18 +165,6 @@
 .adm-hint--error {
   color: var(--red-text);
 }
-.adm-token-note {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 6px;
-  font-size: var(--text-footnote);
-  color: var(--label-2);
-}
-.adm-token-note svg {
-  width: 13px;
-  height: 13px;
-}
 .adm-install-head {
   display: flex;
   align-items: center;
@@ -209,6 +175,21 @@
   margin-top: var(--s-4);
   border-radius: var(--r-md);
   overflow: hidden;
+}
+/* The written-out steps under the command: prose, closed until asked for. */
+.adm-fold {
+  color: var(--label-2);
+  font-size: var(--text-footnote);
+}
+.adm-fold summary {
+  cursor: pointer;
+}
+.adm-fold ol {
+  display: grid;
+  gap: 6px;
+  margin: var(--s-3) 0;
+  padding-left: var(--s-5);
+  list-style: decimal;
 }
 .adm-wait {
   display: flex;

@@ -67,8 +67,11 @@ describe("DISPOSITION", () => {
     expect(DISPOSITION["features/overview/OverviewPage.tsx"]).toEqual({ kind: "wired", owner: "L1-M4-W03" });
     // 🔶22 choice 6c: L1 promoted `/history` too (`L1-M9-W22`).
     expect(DISPOSITION["/history"]).toEqual({ kind: "wired", owner: "L1-M9-W22" });
+    // L2 🔶19 promoted `/admin/hosts`, route and module together (`L2-M5-W23`).
+    expect(DISPOSITION["/admin/hosts"]).toEqual({ kind: "wired", owner: "L2-M5-W23" });
+    expect(DISPOSITION["features/admin/AgentsPage.tsx"]).toEqual({ kind: "wired", owner: "L2-M5-W23" });
     // …and the permanently deferred ones name nobody (MVP_SCOPE.md §4.1).
-    for (const deferred of ["/combined", "/admin/hosts", "features/containers/TerminalTab.tsx"]) {
+    for (const deferred of ["/combined", "/admin/users", "features/containers/TerminalTab.tsx"]) {
       expect(DISPOSITION[deferred]?.owner, deferred).toBeNull();
     }
   });

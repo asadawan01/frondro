@@ -16,7 +16,6 @@ const appRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "app",
 const ROADMAP_ROUTES: Record<string, () => Promise<{ default: () => unknown }>> = {
   "/combined": () => import("../../app/(app)/combined/page"),
   "/events": () => import("../../app/(app)/events/page"),
-  "/admin/hosts": () => import("../../app/(app)/admin/hosts/page"),
   "/admin/users": () => import("../../app/(app)/admin/users/page"),
   "/admin/audit": () => import("../../app/(app)/admin/audit/page"),
   "/admin/health": () => import("../../app/(app)/admin/health/page"),
@@ -75,7 +74,7 @@ describe("roadmap switch", () => {
       const source = readFileSync(join(appRoot, segment, "page.tsx"), "utf8");
       expect(source, segment).toMatch(/requireRoadmap\(\)/);
     }
-    for (const wired of ["page.tsx", join("settings", "page.tsx"), join("hosts", "[hostId]", "page.tsx"), join("overview", "page.tsx"), join("history", "page.tsx")]) {
+    for (const wired of ["page.tsx", join("settings", "page.tsx"), join("hosts", "[hostId]", "page.tsx"), join("overview", "page.tsx"), join("history", "page.tsx"), join("admin", "hosts", "page.tsx")]) {
       expect(readFileSync(join(appRoot, wired), "utf8"), wired).not.toMatch(/requireRoadmap/);
     }
 
@@ -86,5 +85,8 @@ describe("roadmap switch", () => {
     // `/history` too (🔶22, `L1-M9-W22`).
     const { default: History } = await import("../../app/(app)/history/page");
     expect(History(), "/history with the switch off").toBeTruthy();
+    // `/admin/hosts` in L2 (🔶19, `L2-M5-W23`).
+    const { default: Hosts } = await import("../../app/(app)/admin/hosts/page");
+    expect(Hosts(), "/admin/hosts with the switch off").toBeTruthy();
   });
 });

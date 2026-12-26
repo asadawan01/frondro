@@ -57,12 +57,11 @@ export function Roadmap({ children }: { children: ReactNode }): React.JSX.Elemen
  * Every route segment gated by the switch, as the URL path spells it. `disposition.ts` keeps
  * these in step with the per-module manifest, and `roadmap.test.ts` walks the App Router tree
  * to prove each one really calls `requireRoadmap()`. `/overview` left it in L1 (🔶7, `L1-M4-W03`), `/history`
- * too (🔶22, `L1-M9-W22`).
+ * too (🔶22, `L1-M9-W22`), and `/admin/hosts` in L2 (🔶19, `L2-M5-W23`).
  */
 export const ROADMAP_SEGMENTS: readonly string[] = [
   "/combined",
   "/events",
-  "/admin/hosts",
   "/admin/users",
   "/admin/audit",
   "/admin/health",

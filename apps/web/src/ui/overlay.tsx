@@ -216,10 +216,10 @@ export function Sheet({ open, onClose, title, subtitle, icon, children, footer, 
   );
 }
 
-type ConfirmProps = { open: boolean; onClose: () => void; onConfirm: () => void; icon: ReactNode; title: string; body: ReactNode; confirmLabel: string; destructive?: boolean };
+type ConfirmProps = { open: boolean; onClose: () => void; onConfirm: () => void; icon: ReactNode; title: string; body: ReactNode; confirmLabel: string; destructive?: boolean; dismissLabel?: string };
 
-/** The compact, centred alert: icon, one sentence, two stacked buttons. */
-export function Confirm({ open, onClose, onConfirm, icon, title, body, confirmLabel, destructive }: ConfirmProps): React.JSX.Element | null {
+/** The compact, centred alert: icon, one sentence, two stacked buttons. `dismissLabel` is for a `confirmLabel` that is itself a "Cancel …". */
+export function Confirm({ open, onClose, onConfirm, icon, title, body, confirmLabel, destructive, dismissLabel = "Cancel" }: ConfirmProps): React.JSX.Element | null {
   return (
     <Sheet
       open={open}
@@ -229,7 +229,7 @@ export function Confirm({ open, onClose, onConfirm, icon, title, body, confirmLa
       footer={
         <>
           <button type="button" className="btn" onClick={onClose}>
-            Cancel
+            {dismissLabel}
           </button>
           <button
             type="button"

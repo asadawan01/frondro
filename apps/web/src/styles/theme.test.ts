@@ -208,11 +208,13 @@ export const THEMED_SOURCES = [
   "src/features/sre/answerMarkdown.tsx", "src/features/sre/ThreadResizer.tsx", "src/ui/chatgptMark.tsx", "app/layout.tsx",
   // L2-M4-W21 (D16): the host page's "Upgrade this host" panel.
   "src/features/hosts/UpgradePanel.tsx",
+  // L2-M5-W23: the promoted host management page and its Add Host sheet.
+  "src/features/admin/AgentsPage.tsx", "src/features/admin/EnrollSheet.tsx",
 ];
 
 /** TSX with markup that scope §4.1 keeps behind the roadmap switch, unredesigned (§3.5.10 :259; L2-M3-X05 D6). */
 const ROADMAP_SOURCES = [
-  "src/features/admin/AgentsPage.tsx", "src/features/admin/AuditPage.tsx", "src/features/admin/HealthPage.tsx", "src/features/admin/UsersPage.tsx",
+  "src/features/admin/AuditPage.tsx", "src/features/admin/HealthPage.tsx", "src/features/admin/UsersPage.tsx",
   "src/features/containers/TerminalTab.tsx", "src/features/events/EventRow.tsx", "src/features/events/EventsPage.tsx",
   "src/features/logs/CombinedLogsPage.tsx", "src/shell/PrototypePanel.tsx",
 ];
