@@ -188,7 +188,19 @@ func (op *Operator) Creds(t testing.TB, name string, g *natsgrants.Grants) strin
 	fatal("user key", err)
 	pub, err := kp.PublicKey()
 	fatal("user public key", err)
-	uc := jwt.NewUserClaims(pub)
+	seed, err := kp.Seed()
+	fatal("user seed", err)
+	data, err := jwt.FormatUserConfig(op.UserJWT(t, name, pub, g), seed)
+	fatal("format", err)
+	path := filepath.Join(op.dir, name+".creds")
+	fatal("write", os.WriteFile(path, data, 0o600))
+	return path
+}
+
+// UserJWT mints a user of APP holding g (nil = allow all) for a public key whose seed is held elsewhere.
+func (op *Operator) UserJWT(t testing.TB, name, publicKey string, g *natsgrants.Grants) string {
+	t.Helper()
+	uc := jwt.NewUserClaims(publicKey)
 	uc.Name = name
 	if g != nil {
 		uc.Pub.Allow.Add(g.Publish...)
@@ -198,12 +210,8 @@ func (op *Operator) Creds(t testing.TB, name string, g *natsgrants.Grants) strin
 		}
 	}
 	userJWT, err := uc.Encode(op.appKP)
-	fatal("encode user", err)
-	seed, err := kp.Seed()
-	fatal("user seed", err)
-	data, err := jwt.FormatUserConfig(userJWT, seed)
-	fatal("format", err)
-	path := filepath.Join(op.dir, name+".creds")
-	fatal("write", os.WriteFile(path, data, 0o600))
-	return path
+	if err != nil {
+		t.Fatalf("natstest: encode user %s: %v", name, err)
+	}
+	return userJWT
 }

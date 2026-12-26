@@ -1,5 +1,5 @@
-// Command agent is the per-host Docker observability agent (ARCHITECTURE.md §4.5). It loads
-// pre-provisioned configuration, validates Docker availability before connecting
+// Command agent is the per-host Docker observability agent (ARCHITECTURE.md §4.5). With no argument
+// it loads pre-provisioned configuration, validates Docker availability before connecting
 // (ARCHITECTURE.md §36), opens one outbound NATS connection and publishes its heartbeat. It
 // answers exactly eleven Core NATS RPCs: three read-only metadata queries — host info,
 // container list and container detail (spec MVP-M1-A03) — the six stream-control subjects
@@ -29,6 +29,11 @@
 // MVP-M1-A02 D4). Nor does a reply the server refuses because its 2m responses grant expired
 // while the agent was frozen: it is dropped and counted (spec L1-M2-A03 D1). Every other
 // permissions violation, a second reply to one request included, still exits 1.
+//
+// `agent enroll` is a one-shot command beside all that (L2_SCOPE.md §3.3.1; spec L2-M5-A02): it
+// exchanges a one-time token for this host's identity, writes the files that the agent then starts
+// with, and exits. It touches neither Docker nor NATS. Its exit codes: 0 done, 1 failed, 2 for a wrong
+// command line or a text that is no token. Any other argument exits 2 and starts nothing.
 package main
 
 import (
@@ -50,6 +55,7 @@ import (
 	"github.com/asadawan01/frondro/apps/agent/internal/natsclient"
 	"github.com/asadawan01/frondro/apps/agent/internal/observability"
 	"github.com/asadawan01/frondro/apps/agent/internal/sampler"
+	"github.com/asadawan01/frondro/apps/agent/internal/security"
 	"github.com/asadawan01/frondro/apps/agent/internal/stream"
 	messagingv1 "github.com/asadawan01/frondro/packages/generated-proto/observability/messaging/v1"
 	"github.com/asadawan01/frondro/packages/logging"
@@ -63,7 +69,7 @@ type dockerOpener func(context.Context, func(string) string) (docker.Engine, err
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	code := run(ctx, os.Getenv, os.Stderr, openDocker)
+	code := command(ctx, os.Args[1:], os.Stdin, os.Getenv, os.Stderr, openDocker)
 	stop()
 	os.Exit(code)
 }
@@ -78,7 +84,21 @@ func openDocker(ctx context.Context, getenv func(string) string) (docker.Engine,
 	return c, nil
 }
 
-// run is the testable body of main: it returns the process exit code.
+// command picks what the binary does: with no argument it is the agent, exactly as before there were
+// subcommands; "enroll" is the one-shot enrollment; anything else is refused and never repeated, because it may
+// be a token.
+func command(ctx context.Context, args []string, stdin io.Reader, getenv func(string) string, stderr io.Writer, open dockerOpener) int {
+	if len(args) == 0 {
+		return run(ctx, getenv, stderr, open)
+	}
+	if args[0] == "enroll" {
+		return security.Enroll(ctx, args[1:], stdin, stderr)
+	}
+	_, _ = fmt.Fprintln(stderr, "agent: unknown argument. Usage: agent (no argument: run the agent) or agent enroll -h")
+	return 2
+}
+
+// run is the testable body of the agent: it returns the process exit code.
 func run(ctx context.Context, getenv func(string) string, stderr io.Writer, open dockerOpener) int {
 	obs, err := observability.New(getenv, stderr)
 	if err != nil {
