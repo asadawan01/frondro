@@ -53,6 +53,18 @@ command gives up, changes nothing, and its message names who holds the lock and 
 run hostctl on one state directory from two systems at once, for example Windows and WSL: neither sees the
 other's lock.
 
+The `issuer` service takes the same lock, for the moments in which it changes a host. If it was killed in one,
+its next start clears what it left. If it cannot start, for example after `make down`, `hostctl` keeps saying that
+the issuer holds the lock. Clear it by hand:
+
+```sh
+# central host, repository root
+make issuer-unlock
+```
+
+It needs the images that `make up` built, and Docker running. It never takes a lock that is really in use: then it
+fails after 15 seconds, and you can run it again.
+
 **Going back to an earlier release.** The first `init`, `add`, `remove` or `rotate` of this release (and so
 the first `make up`) moves the account JWT and the rotation records from `<state>/operator/` to
 `<state>/shared/`, and prints a line for each. The account JWT may also be signed by the operator signing key,
@@ -95,8 +107,8 @@ If step 2 prints `host … holds its own key`, that host stays connected, but th
 its key, and `check` reports it as `no-identity`. While that release runs, do not run the `add` it suggests,
 which makes a second identity, and do not remove the host, which leaves its key valid.
 
-If step 2 says that the issuer holds the lock, run `make up`, then `make down`, then step 2 again: a stopped
-issuer clears its own lock when it starts.
+If step 2 says that the issuer holds the lock, run `make issuer-unlock` (*Two hostctl commands at once* above),
+then step 2 again.
 
 **A bundle holds a secret.** `<state>/bundles/host_03/agent-host_03.creds` is the host's NATS
 credential, with its private seed. Never commit it, mail it or share it. It travels only by `scp` to
@@ -499,7 +511,11 @@ One command per `help` row. Each runs on the central host, from the repository r
 **`init`:** create the operator, accounts, agent signing key and service users once, and converge them
 on `deploy/nats/permissions.json`. It also makes three files for the issuer service, each once: the operator
 signing key `<state>/issuer/operator-signing.nk`, the system-account user `<state>/issuer/system.creds` and the
-shared secret `<state>/secrets/issuer_shared_secret`. `make up` runs it.
+shared secret `<state>/secrets/issuer_shared_secret`. It prints `issuer user <uid>:<gid>`, the user that owns
+the files the issuer changes; `make up` runs `init` and starts the issuer as that user. `init` also keeps a public
+copy of every bundled host's identity in `<state>/shared/bundled/`, never its key, and deletes what the issuer
+could not: when the dashboard finishes the rotation of a bundled host, or removes one, the old `.creds` is revoked
+at once, and **the next `make up`, or the next `add`, `remove` or `rotate`, deletes the retired file**.
 
 ```sh
 # central host, repository root
@@ -530,7 +546,9 @@ go run ./scripts/hostctl rotate host_03
 go run ./scripts/hostctl rotate -finish host_03
 ```
 
-**`check`:** the offline consistency check (§6).
+**`check`:** the offline consistency check (§6). It also prints `issuer user <uid>:<gid>`, and a `retired:` line
+for each revoked `.creds`, or record of a removed host, that the next `make up` deletes. That line is not a
+failure.
 
 ```sh
 # central host, repository root
@@ -584,7 +602,8 @@ make disk-check
 **Restart after a bare `init` or `pki`.** If either one prints a change (`created`, `updated`,
 `written` or `issued (`), the running stack does not see it. Run `make down` and then `make up`. A
 plain `make up` would see `kept` and not recreate. The same holds when a `make up` stopped part-way after
-printing a change.
+printing a change. Until then the server may not trust the issuer's key: finishing a rotation or removing a host
+from the dashboard then answers `not_applied`. Nothing was cut off. Run `make down`, then `make up`, and repeat the action.
 
 **Replacing the operator signing key.** That key can sign changes to the account JWT. If it may have leaked,
 delete it and run `make up`. `init` makes a new key, the old one is then no longer trusted, and the stack

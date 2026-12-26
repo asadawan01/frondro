@@ -129,7 +129,7 @@ RESOLVE_STACK_VERSION = ver='$(subst ','\'',$(STACK_VERSION))'; \
 	case "$$ver" in -*|*[!0-9A-Za-z._+-]*) echo "make $@: version \"$$ver\" is not a usable image version (letters, digits, . _ + -, at most 64 bytes, not starting with -)" >&2; exit 2;; esac; \
 	if [ $${\#ver} -gt 64 ]; then echo "make $@: version \"$$ver\" is longer than 64 bytes" >&2; exit 2; fi
 
-.PHONY: build test test-integration test-exclusive lint fmt up down logs disk-check pki agent-bundle agent-upgrade-pack version drills proto proto-check gates web-deps python-deps python-env-check python-lint python-typecheck python-test sre-config-valid
+.PHONY: build test test-integration test-exclusive lint fmt up issuer-unlock down logs disk-check pki agent-bundle agent-upgrade-pack version drills proto proto-check gates web-deps python-deps python-env-check python-lint python-typecheck python-test sre-config-valid
 
 ## build — compile every Go package in the module
 build:
@@ -248,6 +248,8 @@ fmt:
 ## METRICSTORE_MIN_FREE_DISK_BYTES (D6).
 ## Admin password (L2-M4-X08): the hostctl add that creates the registry gives user admin a generated password, writes it to <state>/admin_password (0600, git-ignored) and stores only its bcrypt hash in the registry; its "admin password created" line recreates the stack (BOOTSTRAP_CHANGED).
 ## Placeholder secrets (L2-M4-I04): `hostctl init` refuses, before anything is written, while PUBLISH_ADDR is not loopback and any of SESSION_SIGNING_KEY or the three CENTRIFUGO_* secrets still holds its dev-only- placeholder, so no container starts.
+## Issuer (L2-M5-B11): `hostctl init` also prints the uid:gid that owns the state the issuer writes; the final up runs the
+## issuer as that user (ISSUER_USER). init waits for the state's lock: a leftover of a stopped issuer needs `make issuer-unlock`.
 ## Version (L2-M4-I05): up resolves STACK_VERSION first (a malformed value stops it before hostctl init) and passes it to the final build, so every image it builds carries it.
 up:
 	@$(RESOLVE_STACK_VERSION); \
@@ -259,6 +261,8 @@ up:
 	dflag="$${disk%%=*}"; dvalue="$${disk#*=}"; \
 	floor="$$(printf '%s\n' "$$init" | sed -n 's/^hostctl init: metricstore floor -storage\.minFreeDiskSpaceBytes=//p' | tr -d '\r')"; \
 	if [ -z "$$floor" ]; then echo "make up: hostctl init printed no metricstore floor" >&2; exit 1; fi; \
+	issuer="$$(printf '%s\n' "$$init" | sed -n 's/^hostctl init: issuer user //p' | tr -d '\r')"; \
+	if [ -z "$$issuer" ]; then echo "make up: hostctl init printed no issuer user" >&2; exit 1; fi; \
 	echo "==> go run ./scripts/hostctl add -env-file $(STACK_ENV_FILE) -exist-ok host_01"; \
 	add="$$(go run ./scripts/hostctl add -env-file "$(STACK_ENV_FILE)" -exist-ok host_01)"; rc=$$?; printf '%s\n' "$$add"; \
 	if [ $$rc -ne 0 ]; then echo "make up: hostctl add failed" >&2; exit 1; fi; \
@@ -292,9 +296,23 @@ up:
 		printf '%s\n' "==> COMPOSE_PROFILES='*' docker compose -f $(STACK_COMPOSE_FILE) --env-file $(STACK_ENV_FILE) rm -sf sre-agent (not in the selected profiles)"; \
 		HOSTCTL_STATE_DIR="$$state" LOGSTORE_DISK_FLAG="$$dflag" LOGSTORE_DISK_VALUE="$$dvalue" METRICSTORE_MIN_FREE_DISK_BYTES="$$floor" COMPOSE_PROFILES='*' $(DOCKER) compose -f "$(STACK_COMPOSE_FILE)" --env-file "$(STACK_ENV_FILE)" rm -sf sre-agent; \
 	fi; \
-	printf '%s\n' "==> STACK_VERSION=$$ver docker compose -f $(STACK_COMPOSE_FILE) --env-file $(STACK_ENV_FILE) up -d --build --wait --wait-timeout 120 $$recreate"; \
-	STACK_VERSION="$$ver" HOSTCTL_STATE_DIR="$$state" LOGSTORE_DISK_FLAG="$$dflag" LOGSTORE_DISK_VALUE="$$dvalue" METRICSTORE_MIN_FREE_DISK_BYTES="$$floor" $(DOCKER) compose -f "$(STACK_COMPOSE_FILE)" --env-file "$(STACK_ENV_FILE)" up -d --build --wait --wait-timeout 120 $$recreate; \
+	printf '%s\n' "==> STACK_VERSION=$$ver ISSUER_USER=$$issuer docker compose -f $(STACK_COMPOSE_FILE) --env-file $(STACK_ENV_FILE) up -d --build --wait --wait-timeout 120 $$recreate"; \
+	STACK_VERSION="$$ver" ISSUER_USER="$$issuer" HOSTCTL_STATE_DIR="$$state" LOGSTORE_DISK_FLAG="$$dflag" LOGSTORE_DISK_VALUE="$$dvalue" METRICSTORE_MIN_FREE_DISK_BYTES="$$floor" $(DOCKER) compose -f "$(STACK_COMPOSE_FILE)" --env-file "$(STACK_ENV_FILE)" up -d --build --wait --wait-timeout 120 $$recreate; \
 	"$(MAKE)" --no-print-directory disk-check STACK_COMPOSE_FILE="$(STACK_COMPOSE_FILE)" STACK_ENV_FILE="$(STACK_ENV_FILE)"
+
+## issuer-unlock — clear the lock a stopped issuer left on the identity state (L2-M5-B11 D13): a one-off container of the
+## issuer's own image takes the lock and frees it, because only the side that left it can tell it is a leftover. It works
+## with the stack up or down, builds nothing, and never takes a lock that a running hostctl or issuer holds. The state
+## directory and the user come from `hostctl check`, which takes no lock; its exit code speaks of the hosts, so it is ignored.
+issuer-unlock:
+	@echo "==> go run ./scripts/hostctl check -env-file $(STACK_ENV_FILE)"; \
+	check="$$(go run ./scripts/hostctl check -env-file "$(STACK_ENV_FILE)")" || true; \
+	state="$$(printf '%s\n' "$$check" | sed -n 's/^hostctl check: state directory //p' | tr -d '\r' | tr '\\' '/')"; \
+	if [ -z "$$state" ]; then echo "make issuer-unlock: hostctl check printed no state directory" >&2; exit 1; fi; \
+	issuer="$$(printf '%s\n' "$$check" | sed -n 's/^hostctl check: issuer user //p' | tr -d '\r')"; \
+	if [ -z "$$issuer" ]; then echo "make issuer-unlock: hostctl check printed no issuer user" >&2; exit 1; fi; \
+	printf '%s\n' "==> ISSUER_USER=$$issuer docker compose -f $(STACK_COMPOSE_FILE) --env-file $(STACK_ENV_FILE) run --rm --no-deps issuer unlock"; \
+	HOSTCTL_STATE_DIR="$$state" ISSUER_USER="$$issuer" $(DOCKER) compose -f "$(STACK_COMPOSE_FILE)" --env-file "$(STACK_ENV_FILE)" run --rm --no-deps issuer unlock
 
 down:
 	@echo "==> COMPOSE_PROFILES='*' docker compose -f $(STACK_COMPOSE_FILE) --env-file $(STACK_ENV_FILE) down (every profile)"

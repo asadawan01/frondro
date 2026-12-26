@@ -15,6 +15,7 @@ import (
 	"github.com/nats-io/nats.go"
 
 	"github.com/asadawan01/frondro/internal/identitystate"
+	"github.com/asadawan01/frondro/internal/identitystate/statetest"
 	"github.com/asadawan01/frondro/internal/natstest"
 )
 
@@ -24,28 +25,10 @@ import (
 func operatorServer(t *testing.T, state string) (string, *server.Server) {
 	t.Helper()
 	mustRun(t, "pki", "-env-file=")
-	inc := parseInclude(t, state)
-	op, err := jwt.DecodeOperatorClaims(inc["operator"].(string))
-	if err != nil {
-		t.Fatal(err)
-	}
-	resolver, err := server.NewDirAccResolver(t.TempDir(), 0, 2*time.Minute, server.NoDelete)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for pub, token := range inc["resolver_preload"].(map[string]any) {
-		if err := resolver.Store(pub, token.(string)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	o := natstest.Options(t)
-	o.JetStream = false // gotcha 6
 	pki := filepath.Join(state, "pki")
-	natstest.RequireTLS(t, o, natstest.PKI{CAFile: filepath.Join(pki, "ca.crt"), CertFile: filepath.Join(pki, "server.crt"),
-		KeyFile: filepath.Join(pki, "server.key")})
-	o.TrustedOperators, o.SystemAccount, o.AccountResolver = []*jwt.OperatorClaims{op}, inc["system_account"].(string), resolver
-	s := natstest.Start(t, o)
-	return natstest.URL(s, "tls"), s
+	s := statetest.Serve(t, state, statetest.Options{PKI: natstest.PKI{CAFile: filepath.Join(pki, "ca.crt"),
+		CertFile: filepath.Join(pki, "server.crt"), KeyFile: filepath.Join(pki, "server.key")}})
+	return s.URL, s.Server
 }
 
 // agentConn is a live agent that never reconnects, so a close is seen (gotcha 1): closed fires on

@@ -93,7 +93,7 @@ func TestLockedStateGivesUp(t *testing.T) {
 		plant(t)
 		before := snapshot(t, state)
 		givesUp(t, "the identity state is locked by the issuer and stayed locked for 200ms; nothing was changed. "+
-			"If the issuer is running, try again. If it stopped, start it again: it clears its own lock")
+			"If the issuer is running, try again. If it stopped, start it again, or run make issuer-unlock: it clears its own lock")
 		if !maps.Equal(before, snapshot(t, state)) {
 			t.Error("a command that gave up changed the state")
 		}

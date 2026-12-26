@@ -1,7 +1,9 @@
 // Package identitystate is the NATS identity state of one install: the operator's keys and account
 // JWTs, the hosts' identities, the revocations and the server include, with the one lock every change
-// is made under (spec L2-M5-I07; L2_SCOPE.md §3.4.4). hostctl uses it, and so does the issuer service,
-// which mounts shared/, issuer/, nats/ and registry/ and never a directory that holds operator.nk.
+// is made under (spec L2-M5-I07; L2_SCOPE.md §3.4.4). hostctl uses it, and so does the issuer service
+// (spec L2-M5-B11), which mounts shared/, nats/ and registry/ writable, issuer/ read-only, and of operator/
+// the one file agent-signer.nk. It never mounts a directory that holds operator.nk, nor creds/: what it
+// needs of a bundle host is the public copy in shared/bundled/.
 //
 // Only Begin returns a Session, and only a Session changes the state, so a change without the lock
 // does not compile (D19). The package never imports packages/logging, prints, reads an environment
@@ -23,8 +25,8 @@ import (
 )
 
 // The state directory's layout (§6.1). operator/ holds the operator's, the accounts' and the agent signing
-// seeds and is never mounted; shared/ holds no seed, ever, and is made for the issuer to mount, as is
-// IssuerDir, which holds the issuer's own seeds.
+// seeds and is never mounted as a directory; agent-signer.nk alone reaches the issuer. shared/ holds no
+// seed, ever, and is made for the issuer to mount, as is IssuerDir, which holds the issuer's own seeds.
 const (
 	OperatorDir = "operator"
 	SharedDir   = "shared"
@@ -41,11 +43,13 @@ const (
 	rotatingDir    = SharedDir + "/rotating"
 	oldRotatingDir = OperatorDir + "/rotating"
 	enrolledDir    = SharedDir + "/enrolled"
+	bundledDir     = SharedDir + "/bundled"
 
 	// AgentPrefix opens the file name of every host identity: agent-<host_id>.
 	AgentPrefix = "agent-"
 	credsExt    = ".creds"
 	tokenExt    = ".jwt"
+	nextExt     = ".next"
 )
 
 // Modes, re-asserted on every init (D-88).

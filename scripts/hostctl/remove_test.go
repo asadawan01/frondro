@@ -36,9 +36,11 @@ func TestRemoveClosesLiveConnectionAndRefusesReconnect(t *testing.T) {
 	mustDialAgent(t, url, state, creds1).Close()
 
 	after := snapshot(t, state)
-	wantKeys := slices.DeleteFunc(slices.Sorted(maps.Keys(before)), func(k string) bool { return k == "creds/agent-host_02.creds" })
+	wantKeys := slices.DeleteFunc(slices.Sorted(maps.Keys(before)), func(k string) bool {
+		return k == "creds/agent-host_02.creds" || k == "shared/bundled/agent-host_02.jwt" // its public copy goes with it: L2-M5-B11 §6.4
+	})
 	if got := slices.Sorted(maps.Keys(after)); !slices.Equal(got, wantKeys) {
-		t.Errorf("state paths %q; want %q (only agent-host_02.creds gone, no pusher file)", got, wantKeys)
+		t.Errorf("state paths %q; want %q (only agent-host_02's .creds and its public copy gone, no pusher file)", got, wantKeys)
 	}
 	for k, v := range after {
 		if changed := before[k] != v; changed && !slices.Contains([]string{"shared/app.jwt", "nats/operator.conf", "registry/persistence.json"}, k) {

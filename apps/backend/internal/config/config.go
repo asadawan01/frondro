@@ -28,6 +28,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/asadawan01/frondro/apps/backend/internal/issuer"
 	"github.com/asadawan01/frondro/packages/logging"
 )
 
@@ -255,6 +256,14 @@ const (
 	EnvMCPTokenFile = "BACKEND_MCP_TOKEN_FILE" //nolint:gosec // G101: an env key name, not a credential
 )
 
+// The issuer service (L2_SCOPE.md §3.4.4; spec L2-M5-B11 §6.8). ISSUER_URL unset turns host management off and
+// nothing else; the secret file is then not read. Set, a fault in either stops the start, but the issuer itself
+// is never contacted here: every other feature works without it.
+const (
+	EnvIssuerURL        = "ISSUER_URL"
+	EnvIssuerSecretFile = "ISSUER_SHARED_SECRET_FILE" //nolint:gosec // G101: an env key name, not a credential
+)
+
 // Sentinel errors, each wrapped by the matching Load failure. No error carries a secret value.
 var (
 	ErrInvalidHTTPAddr    = errors.New("config: invalid BACKEND_HTTP_ADDR")
@@ -314,6 +323,9 @@ var (
 	// MCP read access (spec L1-M6-B16 §6.2; spec L1-M7-B21 §6.4).
 	ErrInvalidMCPEnabled   = errors.New(`config: MCP_ENABLED must be "true" or "false"`)
 	ErrMissingMCPTokenFile = errors.New("config: BACKEND_MCP_TOKEN_FILE is required")
+
+	ErrInvalidIssuerURL        = errors.New("config: invalid ISSUER_URL")
+	ErrInvalidIssuerSecretFile = errors.New("config: ISSUER_SHARED_SECRET_FILE does not name the issuer's shared secret")
 )
 
 // EnvPersistenceFile names the users and host-registry file, required with no default; whether
@@ -345,6 +357,8 @@ type Config struct {
 	CentrifugoTokenSecret, CentrifugoProxySecret            string
 	MCPEnabled                                              bool   // MCP_ENABLED, default false (spec L1-M6-B16 D11)
 	MCPTokenFile                                            string // BACKEND_MCP_TOKEN_FILE, trimmed, required (spec L1-M7-B21 D3, D24)
+	IssuerURL                                               string // ISSUER_URL; "" = host management is off (spec L2-M5-B11 D14)
+	IssuerSecret                                            issuer.Secret
 }
 
 // HTTPAddr reads BACKEND_HTTP_ADDR (default DefaultHTTPAddr) and checks it is host:port with a
@@ -638,6 +652,15 @@ func Load(getenv func(string) string) (Config, error) {
 		errs = append(errs, ErrMissingMCPTokenFile)
 	}
 
+	if c.IssuerURL = get(EnvIssuerURL); c.IssuerURL != "" { // neither value is quoted: one could hold userinfo
+		if err := issuer.CheckURL(c.IssuerURL); err != nil {
+			errs = append(errs, fmt.Errorf("%w: %w", ErrInvalidIssuerURL, err))
+		}
+		if c.IssuerSecret, err = issuer.ReadSecret(get(EnvIssuerSecretFile)); err != nil {
+			errs = append(errs, fmt.Errorf("%w: %w", ErrInvalidIssuerSecretFile, err))
+		}
+	}
+
 	if err := errors.Join(errs...); err != nil {
 		return Config{}, err
 	}
@@ -845,6 +868,7 @@ func (c Config) LogValue() slog.Value {
 		slog.Bool("mcp_enabled", c.MCPEnabled),
 		slog.String("mcp_token_file", c.MCPTokenFile), // a path, not a secret (D24)
 		slog.String("persistence_file", c.PersistenceFile),
+		slog.String("issuer_url", c.IssuerURL), // http://host:port, checked to hold nothing else
 	)
 }
 

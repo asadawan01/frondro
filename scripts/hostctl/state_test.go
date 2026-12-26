@@ -210,7 +210,8 @@ func TestInitAddKeepSecretsInStateDir(t *testing.T) {
 	want := map[string][]string{
 		"nkey-seed": append([]string{"operator/agent-signer.nk", "operator/app.nk", "operator/operator.nk", "operator/sys.nk",
 			"issuer/operator-signing.nk"}, creds...),
-		"jwt": append([]string{"nats/operator.conf", "shared/app.jwt", "operator/operator.jwt", "operator/sys.jwt"},
+		"jwt": append([]string{"nats/operator.conf", "shared/app.jwt", "operator/operator.jwt", "operator/sys.jwt",
+			"shared/bundled/agent-host_03.jwt"}, // L2-M5-B11 §6.1: the host's JWT alone
 			creds...),
 		"nats-jwt-block": creds,
 	}
@@ -238,7 +239,8 @@ func TestStateModes(t *testing.T) {
 		"admin_password":                  0o600,                                                 // X08-T6 (L2-M4-X08 D3)
 		"shared":                          0o700, "shared/.lock": 0o600, "shared/app.jwt": 0o600} // L2-M5-I07 §6.1
 	maps.Copy(want, map[string]fs.FileMode{"issuer": 0o700, "issuer/operator-signing.nk": 0o600, "issuer/system.creds": 0o600,
-		"secrets/issuer_shared_secret": 0o644}) // L2-M5-I08 §6.1
+		"secrets/issuer_shared_secret": 0o644,                                             // L2-M5-I08 §6.1
+		"shared/bundled":               0o700, "shared/bundled/agent-host_03.jwt": 0o600}) // L2-M5-B11 §6.1
 	for _, name := range identitystate.OperatorFiles() {
 		want["operator/"+name] = 0o600
 	}
@@ -266,6 +268,16 @@ func TestStateModes(t *testing.T) {
 		}
 		if len(got) != len(want) {
 			t.Errorf("%s: the state holds %d paths; want exactly %d (§6.2)", when, len(got), len(want))
+		}
+		for rel := range want { // as root, what the issuer mounts is its user's and nothing else is (L2-M5-B11 D15)
+			top, _, _ := strings.Cut(rel, "/")
+			uid := os.Geteuid()
+			if uid == 0 && (slices.Contains([]string{"shared", "issuer", "nats", "registry"}, top) || rel == "operator/agent-signer.nk") {
+				uid = 65532
+			}
+			if got := ownerOf(t, filepath.Join(state, filepath.FromSlash(rel))); got != uid {
+				t.Errorf("%s: %q belongs to %d; want %d", when, rel, got, uid)
+			}
 		}
 	}
 	mustRun(t, initArgs(permsFile())...)

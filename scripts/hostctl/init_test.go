@@ -49,7 +49,8 @@ func TestInitCreatesOperatorState(t *testing.T) {
 		"hostctl init: metricstore delete key created (secrets/metricstore_delete_key)", // L2-M1-I01 §6.3
 		"hostctl init: metricstore floor -storage.minFreeDiskSpaceBytes=1073741824",
 		"hostctl init: sre-agent shared secret created (secrets/sre_agent_shared_secret)", // L2-M3-S08 D3
-		"hostctl init: issuer shared secret created (secrets/issuer_shared_secret)")       // L2-M5-I08 §6.5
+		"hostctl init: issuer shared secret created (secrets/issuer_shared_secret)",       // L2-M5-I08 §6.5
+		issuerUserLine()) // L2-M5-B11 §6.4
 	if got := strings.Split(strings.TrimSuffix(out, "\n"), "\n"); !slices.Equal(got, wantOut) {
 		t.Errorf("stdout %q; want %q", got, wantOut)
 	}
@@ -145,6 +146,15 @@ func TestInitRendersServerInclude(t *testing.T) {
 	}
 }
 
+// issuerUserLine is init's last line: 65532 on Windows and for root, otherwise this process's user.
+func issuerUserLine() string {
+	uid, gid := os.Getuid(), os.Getgid()
+	if uid <= 0 {
+		uid, gid = 65532, 65532
+	}
+	return fmt.Sprintf("hostctl init: issuer user %d:%d", uid, gid)
+}
+
 // TestInitIsIdempotent: a second init with unchanged inputs reports every line kept and leaves
 // the whole tree byte-identical (AC1, AC3).
 func TestInitIsIdempotent(t *testing.T) {
@@ -154,7 +164,8 @@ func TestInitIsIdempotent(t *testing.T) {
 	out := mustRun(t, initArgs(permsFile())...)
 	for _, line := range strings.Split(strings.TrimSpace(out), "\n")[1:] {
 		if !strings.Contains(line, " kept ") && !strings.HasPrefix(line, "hostctl init: logstore disk limit ") && // derived, not state (L1-M8-I12)
-			!strings.HasPrefix(line, "hostctl init: metricstore floor ") { // derived, not state (L2-M1-I01 D6)
+			!strings.HasPrefix(line, "hostctl init: metricstore floor ") && // derived, not state (L2-M1-I01 D6)
+			line != issuerUserLine() { // derived, not state (L2-M5-B11 D15)
 			t.Errorf("re-run line %q; want kept", line)
 		}
 	}

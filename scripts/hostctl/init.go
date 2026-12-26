@@ -127,7 +127,7 @@ func runInit(args []string, stdout, stderr io.Writer) int {
 func convergeState(s *identitystate.Session, state string, grants natsgrants.File, limits jwt.JetStreamLimits,
 	store logstoreSettings, metrics metricstoreSettings, stdout io.Writer) error {
 	out := &audit{w: stdout, sub: "init"}
-	op, present, err := openOperator(s, state, out)
+	op, _, present, err := openOperator(s, state, out)
 	if err != nil {
 		return err
 	}
@@ -254,6 +254,11 @@ func convergeState(s *identitystate.Session, state string, grants natsgrants.Fil
 		}
 	}
 
+	uid, gid := identitystate.IssuerUser(state)
+	if err := s.HandToIssuer(uid, gid); err != nil { // after the last write: spec L2-M5-B11 D15
+		return err
+	}
+
 	var b strings.Builder
 	fmt.Fprintf(&b, "hostctl init: state directory %s\n", state)
 	fmt.Fprintf(&b, "hostctl init: operator %s (%s/)\n", opVerb, identitystate.OperatorDir)
@@ -272,6 +277,7 @@ func convergeState(s *identitystate.Session, state string, grants natsgrants.Fil
 	b.WriteString(metricstoreLines(metrics, msPasswordVerb, msDeleteKeyVerb))
 	fmt.Fprintf(&b, "hostctl init: sre-agent shared secret %s (%s)\n", sharedVerb, sreAgentSharedSecretRel)
 	fmt.Fprintf(&b, "hostctl init: issuer shared secret %s (%s)\n", issuerSecretVerb, issuerSharedSecretRel)
+	fmt.Fprintf(&b, "hostctl init: issuer user %d:%d\n", uid, gid) // make up passes it on as ISSUER_USER
 	if _, err := io.WriteString(stdout, b.String()); err != nil {
 		return fmt.Errorf("writing to stdout: %w", err)
 	}

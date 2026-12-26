@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/nats-io/jwt/v2"
 )
 
 // legacyLayout puts app.jwt and the rotation records back into operator/, where releases before shared/ kept
@@ -25,6 +27,20 @@ func legacyLayout(t *testing.T, state string) {
 	}
 	if err := os.RemoveAll(at("shared")); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// wantBundled adds to want the public copy of each host's .creds, which the first changing command of this
+// release makes (spec L2-M5-B11 §6.4): the .creds' own JWT, and nothing else.
+func wantBundled(t *testing.T, state string, want map[string]string, hosts ...string) {
+	t.Helper()
+	want["shared/bundled/"] = ""
+	for _, hostID := range hosts {
+		token, err := jwt.ParseDecoratedJWT(stateFile(t, state, "creds/agent-"+hostID+".creds"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		want["shared/bundled/agent-"+hostID+".jwt"] = token + "\n"
 	}
 }
 
@@ -51,6 +67,7 @@ func TestMoveExistingState(t *testing.T) {
 		p = strings.Replace(p, "operator/rotating/", "shared/rotating/", 1)
 		want[strings.Replace(p, "operator/app.jwt", "shared/app.jwt", 1)] = content
 	}
+	wantBundled(t, state, want, "host_01", "host_02")
 
 	out := mustRun(t, initArgs(permsFile())...)
 	if got := snapshot(t, state); !maps.Equal(got, want) {

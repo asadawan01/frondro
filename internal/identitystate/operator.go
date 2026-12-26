@@ -44,16 +44,22 @@ type Public struct {
 	AppFile                        string
 }
 
-// Keys are the signing keys a side holds; any of them may be nil (D10). hostctl has all four. A function
-// that needs an absent key returns an error that names it.
+// Keys are the signing keys a side holds; any of them may be nil (D10). hostctl has the first four and the
+// issuer the last two: OperatorSigner is the operator signing key, which signs account JWTs in operator.nk's
+// place (spec L2-M5-B11 D7). A function that needs an absent key returns an error that names it.
 type Keys struct {
-	Operator, System, App, AgentSigner nkeys.KeyPair
+	Operator, System, App, AgentSigner, OperatorSigner nkeys.KeyPair
 }
+
+// ErrSigningKeyNotListed is why the issuer cannot sign an account JWT that the server would accept.
+var ErrSigningKeyNotListed = errors.New("the operator JWT in " + IncludeRel + " does not list the key of " + SigningKeyRel +
+	": run make up, which makes the server trust it")
 
 // Operator is the verified operator state, or a freshly created one in memory. Its keys never leave the
 // package.
 type Operator struct {
 	opKP, sysKP, appKP, signerKP     nkeys.KeyPair // nil when this side does not hold it
+	opSignerKP                       nkeys.KeyPair // the operator signing key: the issuer's side only
 	opPub, sysPub, appPub, signerPub string
 	opJWT, sysJWT, appJWT            string
 	op                               *jwt.OperatorClaims // decoded operator.jwt
@@ -66,6 +72,32 @@ func (o *Operator) AppFile() string { return o.appFile }
 
 // AppPublicKey is the public key of the account APP.
 func (o *Operator) AppPublicKey() string { return o.appPub }
+
+// Wipe overwrites every key o holds. o can still verify after it, and can sign nothing.
+func (o *Operator) Wipe() {
+	for _, kp := range []*nkeys.KeyPair{&o.opKP, &o.sysKP, &o.appKP, &o.signerKP, &o.opSignerKP} {
+		if *kp != nil {
+			(*kp).Wipe()
+			*kp = nil
+		}
+	}
+}
+
+// appSigner is the key that signs APP: operator.nk where it is held, otherwise the operator signing key, and
+// that one only while operator.jwt lists it, because the server takes no JWT from any other.
+func (o *Operator) appSigner() (nkeys.KeyPair, error) {
+	if o.opKP != nil || o.opSignerKP == nil {
+		return o.opKP, needKey(o.opKP, operatorSeedFile, "signing the account APP")
+	}
+	pub, err := o.opSignerKP.PublicKey()
+	if err != nil {
+		return nil, fmt.Errorf("the public key of %s: %w", SigningKeyRel, err)
+	}
+	if !slices.Contains(o.op.SigningKeys, pub) {
+		return nil, ErrSigningKeyNotListed
+	}
+	return o.opSignerKP, nil
+}
 
 // needKey is the error for a key this side does not hold; it names the file, never a byte of it.
 func needKey(kp nkeys.KeyPair, file, action string) error {
@@ -156,7 +188,7 @@ func Load(state string) (o *Operator, present bool, err error) {
 // issued SYS, and that key or a signing key that the operator's JWT lists issued APP: the server's own
 // rule (spec L2-M5-I08 D13).
 func Assemble(p Public, k Keys) (*Operator, error) {
-	o := &Operator{opKP: k.Operator, sysKP: k.System, appKP: k.App, signerKP: k.AgentSigner,
+	o := &Operator{opKP: k.Operator, sysKP: k.System, appKP: k.App, signerKP: k.AgentSigner, opSignerKP: k.OperatorSigner,
 		opJWT: p.OperatorJWT, sysJWT: p.SystemJWT, appJWT: p.AppJWT, appFile: p.AppFile}
 	if o.appFile == "" {
 		o.appFile = AppRel
@@ -183,6 +215,11 @@ func Assemble(p Public, k Keys) (*Operator, error) {
 			return bad(s.name, "the wrong kind of nkey seed")
 		}
 		held[s.name] = pub
+	}
+	if k.OperatorSigner != nil {
+		if pub, err := k.OperatorSigner.PublicKey(); err != nil || !nkeys.IsValidPublicOperatorKey(pub) {
+			return nil, &stateError{SigningKeyRel, "the wrong kind of nkey seed"}
+		}
 	}
 	matches := func(seedFile, pub string) bool { return held[seedFile] == "" || held[seedFile] == pub }
 
@@ -403,7 +440,8 @@ func (o *Operator) ConvergeApp(f natsgrants.File, limits jwt.JetStreamLimits) (r
 // (revocations included) and an iat strictly newer than the stored one (D-81). It refuses a stored
 // iat more than 1 s in the future rather than write an APP the resolver would ignore.
 func (o *Operator) reencodeApp(mutate func(*jwt.AccountClaims)) error {
-	if err := needKey(o.opKP, operatorSeedFile, "signing the account APP"); err != nil {
+	signer, err := o.appSigner()
+	if err != nil {
 		return err
 	}
 	c, err := jwt.DecodeAccountClaims(o.appJWT)
@@ -419,7 +457,7 @@ func (o *Operator) reencodeApp(mutate func(*jwt.AccountClaims)) error {
 	for time.Now().Unix() <= stored { // jwt stamps iat from time.Now in whole seconds (§7 F2, G1)
 		time.Sleep(50 * time.Millisecond)
 	}
-	token, err := c.Encode(o.opKP)
+	token, err := c.Encode(signer)
 	if err != nil {
 		return fmt.Errorf("encoding APP: %w", err)
 	}

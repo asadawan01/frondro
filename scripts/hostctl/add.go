@@ -81,7 +81,7 @@ func runAdd(args []string, stdout, stderr io.Writer) int {
 func addHost(s *identitystate.Session, state string, host identitystate.RegistryHost, seedPath string, existOK bool, stdout, stderr io.Writer) error {
 	hostID := host.HostID
 	out := &audit{w: stdout, sub: "add"}
-	op, present, err := openOperator(s, state, out)
+	op, _, present, err := openOperator(s, state, out)
 	if err != nil {
 		return err
 	}
@@ -163,6 +163,9 @@ func addHost(s *identitystate.Session, state string, host identitystate.Registry
 		if err := s.Chmod(m.rel, m.mode); err != nil {
 			return err
 		}
+	}
+	if err := s.HandToIssuer(identitystate.IssuerUser(state)); err != nil { // the first add makes registry/, after init
+		return err
 	}
 
 	hostVerb, identityVerb, entryVerb := "kept", "kept", "kept"

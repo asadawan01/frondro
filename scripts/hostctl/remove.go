@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"slices"
 
 	"github.com/asadawan01/frondro/internal/identitystate"
 	"github.com/asadawan01/frondro/internal/natsgrants"
@@ -18,18 +19,19 @@ type hostState struct {
 	op         *identitystate.Operator
 	doc        identitystate.Registry
 	registered bool
+	cleaned    bool // this command has just deleted what a finished removal or rotation left of the host
 	ids        *identitystate.HostIdentities
 }
 
 func openHost(s *identitystate.Session, state, hostID string, out *audit) (*hostState, error) {
-	op, present, err := openOperator(s, state, out)
+	op, cleaned, present, err := openOperator(s, state, out)
 	if err != nil {
 		return nil, err
 	}
 	if !present {
 		return nil, errNoOperator(state)
 	}
-	hs := &hostState{op: op}
+	hs := &hostState{op: op, cleaned: slices.Contains(cleaned, hostID)}
 	if hs.doc, err = identitystate.ReadRegistry(state); err != nil {
 		return nil, err
 	}
@@ -110,8 +112,18 @@ func removeHost(s *identitystate.Session, state, hostID string, target identitys
 		return err
 	}
 	ids := hs.ids
+	if ids.Creds == nil { // the .creds is gone, but its public copy still names a key that may be live
+		public, err := identitystate.LoadPublic(state, hs.op, hostID)
+		if err != nil {
+			return err
+		}
+		ids.Creds = public.Creds
+	}
 	known := ids.Creds != nil || ids.Enrolled != nil || ids.Rotation != nil
 	switch {
+	case !hs.registered && !known && hs.cleaned:
+		out.line("host %s removed", hostID)
+		return out.failed()
 	case !hs.registered && !known:
 		return fmt.Errorf("host %s is not known (no registry entry, identity or pending rotation)", hostID)
 	case hs.registered && len(hs.doc.Hosts) == 1: // tracker S5, D4
@@ -126,7 +138,13 @@ func removeHost(s *identitystate.Session, state, hostID string, target identitys
 			if id == nil {
 				continue
 			}
-			if err := s.Delete(id.Rel); err != nil {
+			var err error
+			if id == ids.Creds {
+				err = s.DeleteCreds(hostID)
+			} else {
+				err = s.Delete(id.Rel)
+			}
+			if err != nil {
 				return err
 			}
 			if id == ids.Rotation {

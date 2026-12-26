@@ -62,7 +62,7 @@ func (s *Session) held() error {
 // tidy is step 6: what earlier crashes left is put right before anything is read. The issuer side touches
 // only the directories it mounts.
 func (s *Session) tidy() error {
-	dirs := []string{SharedDir, rotatingDir, enrolledDir, NATSDir, RegistryDir}
+	dirs := []string{SharedDir, rotatingDir, enrolledDir, bundledDir, NATSDir, RegistryDir}
 	if s.side == Host {
 		dirs = append(dirs, OperatorDir, CredsDir, IssuerDir)
 	}
@@ -147,17 +147,17 @@ func (s *Session) ReassertModes() error {
 			return err
 		}
 	}
-	for _, rel := range []string{AppRel, SharedDir + "/" + kernelFile, SigningKeyRel, SystemCredsRel} {
+	for _, rel := range []string{AppRel, EnrollmentRel, SharedDir + "/" + kernelFile, SigningKeyRel, SystemCredsRel} {
 		if err := s.Chmod(rel, SecretMode); err != nil {
 			return err
 		}
 	}
-	for _, dir := range []string{IssuerDir, SharedDir, rotatingDir, enrolledDir} {
+	for _, dir := range []string{IssuerDir, SharedDir, rotatingDir, enrolledDir, bundledDir} {
 		if err := s.Chmod(dir, DirMode); err != nil {
 			return err
 		}
 	}
-	for _, dir := range []string{rotatingDir, enrolledDir} {
+	for _, dir := range []string{rotatingDir, enrolledDir, bundledDir} {
 		names, err := List(Path(s.state, dir))
 		if err != nil {
 			return err
