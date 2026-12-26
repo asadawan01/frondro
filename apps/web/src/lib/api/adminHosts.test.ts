@@ -1,14 +1,14 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { cancelHost, createHost, editHost, issueHostToken, listAdminHosts, mayHaveChanged, type HostFailure, type HostOutcome } from "./adminHosts";
+import { cancelHost, createHost, editHost, finishRotation, issueHostToken, listAdminHosts, mayHaveChanged, removeHost, type HostFailure, type HostOutcome } from "./adminHosts";
 
 const SECRET = `obs_enroll_${"A".repeat(43)}`;
 const PIN = `sha256//${"B".repeat(43)}=`;
 const EXPIRES = "2026-12-25T11:00:00Z";
 // The keys of the Go views (`apps/backend/internal/api/adminhosts.go:92-129`), all of them.
 const TOKEN = { kind: "enroll", issuedAt: "2026-12-25T10:00:00Z", expiresAt: EXPIRES, expired: false };
-const PENDING = { hostId: "host_new", name: "New", description: "", state: "pending", holdsOwnKey: false, protected: "", identityIssuedAt: null, token: TOKEN, actions: ["edit", "new_token", "cancel_token", "cancel"], cliHint: "" };
-const ACTIVE = { hostId: "Host_01", name: "Central", description: "d", state: "active", holdsOwnKey: true, protected: "central_agent", identityIssuedAt: "2026-12-01T00:00:00Z", token: null, actions: ["edit"], cliHint: "" };
+const PENDING = { hostId: "host_new", name: "New", description: "", state: "pending", holdsOwnKey: false, protected: "", identityIssuedAt: null, token: TOKEN, actions: ["edit", "new_token", "cancel_token", "cancel"], cliHint: "", rotation: null };
+const ACTIVE = { hostId: "Host_01", name: "Central", description: "d", state: "active", holdsOwnKey: true, protected: "central_agent", identityIssuedAt: "2026-12-01T00:00:00Z", token: null, actions: ["edit"], cliHint: "", rotation: null };
 const ENROLLMENT = { url: "https://192.0.2.10:8443", pin: PIN, problem: "" };
 const LIST = { version: 1, hosts: [ACTIVE, PENDING], tokenTtlSeconds: 3600, enrollment: ENROLLMENT };
 const CREATED = { version: 1, host: PENDING, kind: "enroll", secret: SECRET, expiresAt: EXPIRES };
@@ -86,5 +86,37 @@ describe("the admin host client (L2-M5-W23)", () => {
       serve(() => json(status, body));
       expect(await run(), why).toEqual({ ok: false, status, code: "bad_body", message: null, changed: null });
     }
+  });
+
+  // W24-A1 (L2-M5-W24, AC1; §6.2) — Finish, Remove and a restarted rotation send exactly what the
+  // backend reads, and an answer that is not whole, or is another host's, is `bad_body`.
+  it("W24-A1 — finish, remove and a restart send the right method, path and body, and narrow their answers strictly", async () => {
+    const waiting = { ...ACTIVE, hostId: "host_new", protected: "", state: "rotation_waiting", actions: ["edit", "finish", "remove"], rotation: { restartedAt: EXPIRES, previousRevoked: false } };
+    const finished = { version: 1, host: { ...waiting, state: "active", rotation: null }, retiredFile: "creds/agent-host_new.creds" };
+    const sent = async (reply: unknown, run: () => Promise<HostOutcome<unknown>>): Promise<[HostOutcome<unknown>, unknown[]]> => {
+      serve(() => json(200, reply));
+      const outcome = await run();
+      const [url, init] = vi.mocked(fetch).mock.lastCall as [string, RequestInit];
+      return [outcome, [init.method, url, init.body, init.headers]];
+    };
+    const finish = (): Promise<HostOutcome<unknown>> => finishRotation("host_new");
+    const remove = (): Promise<HostOutcome<unknown>> => removeHost("host_new");
+
+    expect(await sent(finished, finish)).toEqual([{ ok: true, value: { host: finished.host, retiredFile: finished.retiredFile } }, ["POST", "/api/admin/hosts/host_new/finish", undefined, undefined]]);
+    expect(await sent({ version: 1, retiredFile: "" }, remove)).toEqual([{ ok: true, value: { retiredFile: "" } }, ["DELETE", "/api/admin/hosts/host_new", undefined, undefined]]);
+    expect(await sent(ISSUED, () => issueHostToken("host_new", true))).toMatchObject([{ ok: true }, ["POST", "/api/admin/hosts/host_new/token", '{"restartRotation":true}', { "Content-Type": "application/json" }]]);
+    expect((await sent({ ...LIST, hosts: [waiting] }, listAdminHosts))[0]).toMatchObject({ ok: true, value: { hosts: [waiting] } });
+
+    const without: Record<string, unknown> = { ...waiting };
+    delete without.rotation;
+    const bad: [why: string, run: () => Promise<HostOutcome<unknown>>, body: unknown][] = [
+      ["finished another host", finish, { ...finished, host: { ...finished.host, hostId: "host_other" } }],
+      ["finish without retiredFile", finish, { version: 1, host: finished.host }],
+      ["a retiredFile that is no string", remove, { version: 1, retiredFile: null }],
+      ["no rotation key", listAdminHosts, { ...LIST, hosts: [without] }],
+      ["a restart that is no time", listAdminHosts, { ...LIST, hosts: [{ ...waiting, rotation: { restartedAt: "soon", previousRevoked: false } }] }],
+      ["previousRevoked missing", listAdminHosts, { ...LIST, hosts: [{ ...waiting, rotation: { restartedAt: null } }] }],
+    ];
+    for (const [why, run, body] of bad) expect((await sent(body, run))[0], why).toMatchObject({ ok: false, code: "bad_body" });
   });
 });

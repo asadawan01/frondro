@@ -13,3 +13,7 @@ upgrade: P=<pin>
 upgrade: U=<url>/install
 upgrade: H=<host_id>
 upgrade: { curl -fsSk --pinnedpubkey "$P" "$U" || echo ":;exit 1"; } | H=$H sh
+cleanup: H=<host_id>
+cleanup: cd ~/${H:?} && docker compose --env-file agent.env down &&
+cleanup: cd ~ && rm -rf ~/$H &&
+cleanup: docker image rm docker-observability-agent docker-observability-agent:previous

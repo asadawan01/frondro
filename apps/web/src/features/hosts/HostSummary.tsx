@@ -18,6 +18,7 @@
  *
  * Right after the status notice, an admin finds **Upgrade this host** while that badge says
  * "differs" or "unknown" (`L2-M4-W21` D1): copy-ready commands, following the live version.
+ * `HostUpgrade` reads what the one command needs (`L2-M5-W24` D11).
  */
 
 import { Cpu, Server, SquareActivity } from "lucide-react";
@@ -29,8 +30,8 @@ import { Roadmap } from "@/lib/roadmap";
 import { Toolbar } from "@/shell/AppShell";
 import { AgentVersionBadge, HostStatusNotice } from "@/ui/feedback";
 
+import { HostUpgrade } from "./HostUpgrade";
 import { RemovedContainers, type FetchArchived } from "./RemovedContainers";
-import { UpgradePanel } from "./UpgradePanel";
 
 export function HostSummary({ host, fetchArchived }: { host: Host; fetchArchived?: FetchArchived }): React.JSX.Element {
   const live = useFleetHost(host.hostId)?.host ?? host;
@@ -54,7 +55,7 @@ export function HostSummary({ host, fetchArchived }: { host: Host; fetchArchived
             </div>
           </div>
           <HostStatusNotice status={live.status} reasons={live.reasons} />
-          <UpgradePanel hostId={host.hostId} agentVersion={live.agentVersion} />
+          <HostUpgrade key={host.hostId} hostId={host.hostId} agentVersion={live.agentVersion} />
 
           <div className="hint-panel">
             <span className="t-body-strong">Containers</span>

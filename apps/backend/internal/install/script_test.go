@@ -38,7 +38,7 @@ func TestCommandLines(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for use, want := range map[string]int{"enroll": 6, "rotate": 5, "upgrade": 4} {
+	for use, want := range map[string]int{"enroll": 6, "rotate": 5, "upgrade": 4, "cleanup": 4} {
 		if len(lines[use]) != want {
 			t.Errorf("%s has %d lines, want %d", use, len(lines[use]), want)
 		}

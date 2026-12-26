@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import * as mcpTokens from "../mcp-tokens/route";
 import * as cancel from "./[hostId]/cancel/route";
+import * as finish from "./[hostId]/finish/route";
 import * as item from "./[hostId]/route";
 import * as token from "./[hostId]/token/route";
 import * as collection from "./route";
@@ -27,6 +28,8 @@ const CHANGES: Route[] = [
   { name: "edit", send: (r) => item.PATCH(r, context), method: "PATCH", url: `${UPSTREAM}/${ENCODED}`, body: '{"name":"x","description":""}', status: 409, reply: REFUSED },
   { name: "new token", send: (r) => token.POST(r, context), method: "POST", url: `${UPSTREAM}/${ENCODED}/token`, body: '{"restartRotation":false}', status: 201, reply: CREATED },
   { name: "cancel", send: (r) => cancel.POST(r, context), method: "POST", url: `${UPSTREAM}/${ENCODED}/cancel`, status: 204, reply: "" },
+  { name: "finish", send: (r) => finish.POST(r, context), method: "POST", url: `${UPSTREAM}/${ENCODED}/finish`, status: 200, reply: '{"version":1,"host":{},"retiredFile":""}' },
+  { name: "remove", send: (r) => item.DELETE(r, context), method: "DELETE", url: `${UPSTREAM}/${ENCODED}`, status: 200, reply: '{"version":1,"retiredFile":""}' },
 ];
 
 function stubUpstream(status: number, reply: string): Call[] {
@@ -49,10 +52,10 @@ afterEach(() => {
 });
 
 describe("the admin host relays (L2-M5-W23)", () => {
-  // W23-R1 (AC7; D16, invariant 12) — each of the five methods reaches its own backend path with the
+  // W23-R1 (AC7; D16, invariant 12) — each of the seven methods reaches its own backend path with the
   // bytes and Content-Type it got, the answer comes back unchanged, and nothing is logged: two of
   // these answers carry a token.
-  it("W23-R1 — five methods send the right method, path and bytes, and pass status and body through silently", async () => {
+  it("W23-R1 — seven methods send the right method, path and bytes, and pass status and body through silently", async () => {
     const logs = (["log", "info", "warn", "error", "debug"] as const).map((method) => vi.spyOn(console, method));
     for (const route of [LIST, ...CHANGES]) {
       const calls = stubUpstream(route.status, route.reply);
@@ -72,7 +75,7 @@ describe("the admin host relays (L2-M5-W23)", () => {
     }
     for (const spy of logs) expect(spy).not.toHaveBeenCalled();
     // Each file exports only the methods that have a page: the browser reaches nothing else (D16).
-    expect([collection, item, token, cancel].map((module) => Object.keys(module).sort())).toEqual([["GET", "POST"], ["PATCH"], ["POST"], ["POST"]]);
+    expect([collection, item, token, cancel, finish].map((module) => Object.keys(module).sort())).toEqual([["GET", "POST"], ["DELETE", "PATCH"], ["POST"], ["POST"], ["POST"]]);
   });
 
   // W23-R2 (AC7; D8, invariant 5) — a change from another origin goes nowhere, and each bound lies

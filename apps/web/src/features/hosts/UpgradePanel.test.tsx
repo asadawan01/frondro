@@ -13,7 +13,7 @@ import type { Me, Role } from "@/types/api";
 import { Toasts } from "@/ui/feedback";
 
 import { COPY_UNAVAILABLE } from "../settings/McpTokenReveal";
-import { UpgradePanel } from "./UpgradePanel";
+import { UpgradePanel, type UpgradeCommandSource } from "./UpgradePanel";
 
 const ARCHIVE = "/api/admin/archive/status";
 const METRICS = "/api/admin/metrics/status";
@@ -27,6 +27,16 @@ function fileSteps(hostId: string, version: string): { central: string; remote: 
   const fill = (l: string): string => l.split("<host_id>").join(hostId).split("<version>").join(version);
   const group = (key: string): string => pairs.filter(([k]) => k === key).map(([, v]) => fill(v as string)).join("\n");
   return { central: group("central"), remote: group("remote"), note: group("note") };
+}
+
+const ENROLLMENT = { url: "https://192.0.2.10:8443", pin: `sha256//${"B".repeat(43)}=`, problem: "" } as const;
+const READY: UpgradeCommandSource = { kind: "ready", enrollment: ENROLLMENT };
+
+/** D-415's file, read and filled here, for the same reason. */
+function fileCommand(hostId: string): string {
+  const file = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..", "backend", "internal", "install", "command.txt");
+  const lines = readFileSync(file, "utf8").replace(/\r/g, "").split("\n").filter((l) => l.startsWith("upgrade: ")).map((l) => l.slice("upgrade: ".length));
+  return lines.join("\n").replace("<pin>", ENROLLMENT.pin).replace("<url>", ENROLLMENT.url).replace("<host_id>", hostId);
 }
 
 const json = (status: number, body: unknown): Response => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -56,8 +66,8 @@ function AsRole({ role, children }: { role: Role; children: ReactNode }): React.
   return session.role === role ? <>{children}</> : null;
 }
 
-function mount(me: Me, hostId: string, agentVersion: string | null, viewAs?: Role): RenderResult {
-  const panel = <UpgradePanel hostId={hostId} agentVersion={agentVersion} />;
+function mount(me: Me, hostId: string, agentVersion: string | null, viewAs?: Role, command: UpgradeCommandSource = READY): RenderResult {
+  const panel = <UpgradePanel hostId={hostId} agentVersion={agentVersion} command={command} />;
   return render(
     <SessionProvider initialMe={me}>
       <Toasts />
@@ -115,6 +125,32 @@ describe("UpgradePanel (L2-M4-W21)", () => {
     expect([expectLine.includes("Reload this page"), expectLine.includes(CENTRAL), /within one heartbeat/i.test(text)]).toEqual([true, true, false]);
   });
 
+  // W24-U1 (L2-M5-W24, AC4; D11, D13) — the one command leads, equal to its file, with M4's steps folded
+  // under it. Without it the steps are open and the reason is there. Central's version does not matter to it.
+  it("W24-U1 — the one command leads and the pack is folded; without it the fold is open and the reason shown", () => {
+    const enrollment = (problem: "loopback" | "not_on_certificate"): UpgradeCommandSource => ({ kind: "ready", enrollment: { ...ENROLLMENT, problem } });
+    const rows: [why: string, central: string, command: UpgradeCommandSource, shown: boolean, open: boolean, words: string][] = [
+      ["ready", CENTRAL, READY, true, false, "The command ends with host host_03 is connected"],
+      ["not_on_certificate", CENTRAL, enrollment("not_on_certificate"), true, false, "paste all lines"],
+      ["loopback", CENTRAL, enrollment("loopback"), false, true, "NATS_PUBLISH_ADDR is a loopback address, so other machines cannot reach the central server."],
+      ["failed", CENTRAL, { kind: "failed", reason: "The issuer service does not answer." }, false, true, "The one command could not be loaded: The issuer service does not answer. The steps below work without it."],
+      ["loading", CENTRAL, { kind: "loading" }, false, false, "Loading the command…"],
+      ["central dev", "dev", READY, true, false, "The command installs the central stack’s version"],
+    ];
+    for (const [why, central, command, shown, open, words] of rows) {
+      serve(never, never);
+      const view = mount(admin(central), "host_03", central === "dev" ? null : "v0.0.9", undefined, command);
+      const fold = view.getByTestId("upgrade-panel").querySelector("details") as HTMLDetailsElement;
+      expect([code(view, "upgrade-command"), fold.open], why).toEqual([shown ? fileCommand("host_03") : undefined, open]);
+      expect(view.getByTestId("upgrade-panel").textContent, why).toContain(words);
+      expect(fold.contains(view.queryByTestId("upgrade-central-steps") ?? view.getByTestId("upgrade-no-central")), why).toBe(true);
+      expect(view.queryByTestId("upgrade-central-steps") === null, why).toBe(central === "dev");
+      const block = view.queryByTestId("upgrade-command");
+      if (block !== null) expect(block.compareDocumentPosition(fold) & Node.DOCUMENT_POSITION_FOLLOWING, why).not.toBe(0);
+      view.unmount();
+    }
+  });
+
   // W21-P3 (AC1, AC4; D6, D8, D9) — the backfill warning only for a host that never reported an archive collector.
   it.each<[string, Reply, string[]]>([
     ["not_reported", ok(archiveBody([["host_03", "not_reported"]])), ["upgrade-backfill-warning"]],
@@ -164,13 +200,13 @@ describe("UpgradePanel (L2-M4-W21)", () => {
     expect(shape()).toEqual(two);
 
     const buttons = within(view.getByTestId("upgrade-panel")).getAllByRole("button");
-    expect(buttons).toHaveLength(3);
+    expect(buttons).toHaveLength(4);
     for (const button of buttons) fireEvent.click(button);
     await flush();
     view.rerender(
       <SessionProvider initialMe={admin(CENTRAL)}>
         <Toasts />
-        <UpgradePanel hostId="host_03" agentVersion="v0.0.1" />
+        <UpgradePanel hostId="host_03" agentVersion="v0.0.1" command={READY} />
       </SessionProvider>,
     );
     await flush();
@@ -208,7 +244,7 @@ describe("UpgradePanel (L2-M4-W21)", () => {
     );
     const panel = (hostId: string): React.JSX.Element => (
       <SessionProvider initialMe={admin(CENTRAL)}>
-        <UpgradePanel hostId={hostId} agentVersion="v0.0.9" />
+        <UpgradePanel hostId={hostId} agentVersion="v0.0.9" command={READY} />
       </SessionProvider>
     );
     const view = render(panel("host_a"));

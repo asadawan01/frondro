@@ -1,51 +1,58 @@
 "use client";
 
 /**
- * Hosts & Agents, `/admin/hosts` (`L2-M5-W23`; 🔶17, 🔶19; scope §3.5.3): every host with its status,
- * agent version and last-seen time, pending hosts, **Edit**, **Add Host**, **New token** and
- * **Cancel**.
+ * Hosts & Agents, `/admin/hosts` (`L2-M5-W23`, `L2-M5-W24`; 🔶17, 🔶19; scope §3.5.3): every host with
+ * its status, agent version and last-seen time, pending hosts, **Edit**, **Add Host**, **New token**,
+ * **Cancel**, **Rotate** with **Finish**, and **Remove** with the command that cleans up its machine.
  *
  * Two sources, one per field (D32): the issuer's list, through the admin relays, says which hosts
  * exist and what each allows; the fleet provider says how they are. Buttons follow the issuer's
  * `actions` (D-400). The page is courtesy: the API refuses everyone but an admin (invariant 11,
- * D31). It never holds a token's text, which lives in the open `EnrollSheet` alone (D19).
+ * D31). It never holds a token's text, which lives in the open `EnrollSheet` or `RotateSheet` alone
+ * (D19).
  */
 
-import { ArrowUpRight, Ban, KeyRound, Pencil, Plus, RefreshCw, Server } from "lucide-react";
+import { ArrowUpRight, Ban, Check, KeyRound, Pencil, Plus, RefreshCw, Server, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 
-import { cancelHost, editHost, listAdminHosts, mayHaveChanged, type HostFailure } from "@/lib/api/adminHosts";
+import { cancelHost, editHost, finishRotation, listAdminHosts, mayHaveChanged, removeHost, type HostFailure } from "@/lib/api/adminHosts";
 import { ErrorCode, type AdminHost, type AdminHostList } from "@/lib/api/types";
 import { useFleet } from "@/lib/fleet/FleetProvider";
 import { formatDateTime, formatRelative } from "@/lib/format";
-import { useNow } from "@/lib/hooks";
+import { useInsecureOrigin, useNow } from "@/lib/hooks";
+import { cleanupCommand } from "@/lib/installCommand";
 import { useSession } from "@/lib/session";
 import { Toolbar } from "@/shell/AppShell";
 import { IconButton } from "@/ui/controls";
 import { AgentVersionBadge, Badge, Banner, HostBadge, SkeletonRows } from "@/ui/feedback";
 import { Confirm, Sheet } from "@/ui/overlay";
 
-import { UpgradePanel } from "../hosts/UpgradePanel";
-import { withCode } from "../settings/McpTokenReveal";
-import { EnrollSheet, useInsecureOrigin, useReturnFocus, type EnrollMode } from "./EnrollSheet";
+import { RestartAgent, UpgradePanel } from "../hosts/UpgradePanel";
+import { CopyBlock, withCode } from "../settings/McpTokenReveal";
+import { EnrollSheet, useReturnFocus, type EnrollMode } from "./EnrollSheet";
 import {
+  actionFailureText,
   ADMINS_ONLY,
+  buttonsOf,
   changeFailureText,
   failureText,
+  finishHeldBack,
   isManagedByCentral,
   isPending,
   isReporting,
   losesAccess,
   notesOf,
-  offersNewToken,
   PLAIN_HTTP_TEXT,
   PROBLEM_TEXT,
+  RETIRED_FILE_TEXT,
   rowsOf,
   stateBadge,
+  type ButtonState,
   type HostRow,
 } from "./hostRows";
+import { RotateSheet } from "./RotateSheet";
 
 const TITLE = "Hosts & Agents";
 
@@ -80,7 +87,12 @@ function NoAccess({ failure }: { failure?: HostFailure }): React.JSX.Element {
 }
 
 type Loaded = { status: "loading" } | { status: "ready"; list: AdminHostList } | { status: "error"; failure: HostFailure };
-type OpenSheet = { kind: "enroll"; mode: EnrollMode; enrollment: AdminHostList["enrollment"]; tokenTtlSeconds: number } | { kind: "edit"; host: AdminHost };
+type OpenSheet =
+  | { kind: "enroll"; mode: EnrollMode; enrollment: AdminHostList["enrollment"]; tokenTtlSeconds: number } | { kind: "edit"; host: AdminHost }
+  | { kind: "rotate"; host: AdminHost; restart: boolean; enrollment: AdminHostList["enrollment"] }
+  | { kind: "removed"; host: AdminHost; retired: boolean };
+/** What `Confirm` asks about. It is mounted only while it asks, so that it takes the focus after a closing sheet has given it back. */
+type Asking = { action: "cancel" | "finish" | "remove"; host: AdminHost };
 
 function HostsAdmin(): React.JSX.Element {
   useNow(5_000); // relative times
@@ -93,9 +105,9 @@ function HostsAdmin(): React.JSX.Element {
   const [generation, setGeneration] = useState(0);
   const [answered, setAnswered] = useState(-1);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<ReactNode>(null);
   const [sheet, setSheet] = useState<OpenSheet | null>(null);
-  const [cancelling, setCancelling] = useState<AdminHost | null>(null);
+  const [asking, setAsking] = useState<Asking | null>(null);
   const [pending, setPending] = useState<ReadonlySet<string>>(() => new Set());
   const heading = useRef<HTMLHeadingElement | null>(null);
 
@@ -180,15 +192,20 @@ function HostsAdmin(): React.JSX.Element {
   };
 
   /** `Confirm` closes at once; the host's buttons carry the pending state until the answer. */
-  const cancel = async (host: AdminHost): Promise<void> => {
+  const change = async <T,>(host: AdminHost, call: (hostId: string) => Promise<T>): Promise<T> => {
     setNotice(null);
     setPending((ids) => new Set(ids).add(host.hostId));
-    const outcome = await cancelHost(host.hostId);
+    const outcome = await call(host.hostId);
     setPending((ids) => {
       const next = new Set(ids);
       next.delete(host.hostId);
       return next;
     });
+    return outcome;
+  };
+
+  const cancel = async (host: AdminHost): Promise<void> => {
+    const outcome = await change(host, cancelHost);
     if (outcome.ok || outcome.code === ErrorCode.NotFound) {
       editHosts((hosts) => hosts.filter((each) => each.hostId !== host.hostId));
     } else if (losesAccess(outcome)) {
@@ -196,6 +213,44 @@ function HostsAdmin(): React.JSX.Element {
     } else {
       setNotice(changeFailureText(outcome));
       if (outcome.code === ErrorCode.NotPending || mayHaveChanged(outcome)) reload();
+    }
+  };
+
+  /** The row may be stale (404, 409), or changed although the call failed. Nothing is repeated by itself (D-422). */
+  const reloadAfter = (failure: HostFailure): void => {
+    if (failure.status === 404 || failure.status === 409 || mayHaveChanged(failure)) reload();
+  };
+
+  const finish = async (host: AdminHost): Promise<void> => {
+    const outcome = await change(host, finishRotation);
+    if (outcome.ok) {
+      editHosts((hosts) => hosts.map((each) => (each.hostId === host.hostId ? outcome.value.host : each)));
+      setNotice(
+        <>
+          The rotation of “{host.name}” is finished. Only the new identity works.{outcome.value.retiredFile !== "" && <> {withCode(RETIRED_FILE_TEXT)}</>}
+        </>,
+      );
+    } else if (losesAccess(outcome)) {
+      loseAccess(outcome);
+    } else {
+      // D23: what a repeat answers once it is done, so not an error.
+      setNotice(outcome.code === ErrorCode.NoRotation ? `No rotation of “${host.name}” is waiting any more. The list was loaded again.` : actionFailureText(outcome));
+      reloadAfter(outcome);
+    }
+  };
+
+  /** D23: a 404 is the answer to a repeat that had already succeeded, so it counts as removed. */
+  const remove = async (host: AdminHost): Promise<void> => {
+    const outcome = await change(host, removeHost);
+    if (outcome.ok || outcome.code === ErrorCode.NotFound) {
+      editHosts((hosts) => hosts.filter((each) => each.hostId !== host.hostId));
+      setSheet({ kind: "removed", host, retired: outcome.ok && outcome.value.retiredFile !== "" });
+    } else if (losesAccess(outcome)) {
+      loseAccess(outcome);
+    } else {
+      const open = mayHaveChanged(outcome) && outcome.changed !== true;
+      setNotice(`${actionFailureText(outcome)}${open ? " If the host is no longer listed, it is removed; runbook §5 has the cleanup for its machine." : ""}`);
+      reloadAfter(outcome);
     }
   };
 
@@ -257,12 +312,20 @@ function HostsAdmin(): React.JSX.Element {
               row={selected}
               busy={pending.has(selected.hostId)}
               canEnroll={canEnroll}
+              enrollment={list?.enrollment ?? null}
               onEdit={(host) => {
                 setNotice(null);
                 setSheet({ kind: "edit", host });
               }}
-              onNewToken={(host) => openEnroll({ kind: "token", host })}
-              onCancel={setCancelling}
+              onNewToken={(host) => {
+                if (host.state === "pending") {
+                  openEnroll({ kind: "token", host });
+                } else if (list !== null) {
+                  setNotice(null);
+                  setSheet({ kind: "rotate", host, restart: buttonsOf(host).token.restart, enrollment: list.enrollment });
+                }
+              }}
+              onAsk={(action, host) => setAsking({ action, host })}
             />
           )}
         </div>
@@ -294,25 +357,79 @@ function HostsAdmin(): React.JSX.Element {
         />
       )}
       {sheet?.kind === "edit" && <EditSheet host={sheet.host} fallbackFocus={heading} onClose={() => setSheet(null)} onSave={save} />}
-      <Confirm
-        open={cancelling !== null}
-        onClose={() => setCancelling(null)}
-        onConfirm={() => {
-          if (cancelling !== null) void cancel(cancelling);
-        }}
-        icon={
-          <span className="tile tile--lg tile--red">
-            <Ban />
-          </span>
-        }
-        title={`Cancel adding “${cancelling?.name ?? ""}”?`}
-        body="Its token stops working at once. Nothing on the machine changes."
-        confirmLabel="Cancel host"
-        dismissLabel="Keep it"
-        destructive
-      />
+      {sheet?.kind === "rotate" && (
+        <RotateSheet
+          host={sheet.host}
+          restart={sheet.restart}
+          enrollment={sheet.enrollment}
+          fallbackFocus={heading}
+          onClose={() => {
+            setSheet(null);
+            reload();
+          }}
+          onFailure={(failure) => {
+            if (losesAccess(failure)) loseAccess(failure);
+            else reloadAfter(failure);
+          }}
+          onNotRotating={() => {
+            setSheet(null);
+            setNotice(`“${sheet.host.name}” has changed in the meantime, so its new token is not shown. The list was loaded again.`);
+            reload();
+          }}
+          onList={(fresh) => setLoaded({ status: "ready", list: fresh })}
+          onFinish={(host) => {
+            setSheet(null);
+            setAsking({ action: "finish", host });
+          }}
+        />
+      )}
+      {sheet?.kind === "removed" && (
+        <CleanupSheet
+          host={sheet.host}
+          retired={sheet.retired}
+          fallbackFocus={heading}
+          onClose={() => {
+            setSheet(null);
+            refreshFleet(); // D25: at the answer, the backend's registry could still hold the host
+          }}
+        />
+      )}
+      {asking !== null && (
+        <Confirm
+          open
+          onClose={() => setAsking(null)}
+          onConfirm={() => void { cancel, finish, remove }[asking.action](asking.host)}
+          icon={<span className="tile tile--lg tile--red">{asking.action === "cancel" ? <Ban /> : asking.action === "finish" ? <KeyRound /> : <Trash2 />}</span>}
+          {...questionOf(asking)}
+          destructive
+        />
+      )}
     </>
   );
+}
+
+/** What a confirmation says: which host, and what cannot be undone (EB 6; D27). */
+function questionOf({ action, host }: Asking): { title: string; body: string; confirmLabel: string; dismissLabel: string } {
+  switch (action) {
+    case "cancel":
+      return { title: `Cancel adding “${host.name}”?`, body: "Its token stops working at once. Nothing on the machine changes.", confirmLabel: "Cancel host", dismissLabel: "Keep it" };
+    case "finish":
+      return {
+        title: `Finish the rotation of “${host.name}”?`,
+        body: host.rotation?.previousRevoked
+          ? "The old identity is already revoked. This completes the rotation."
+          : `The old identity is revoked at once and cannot be restored. If the agent still uses it, the host is cut off. Finish only if the command on the host ended with “host ${host.hostId} is connected”. If the host is cut off all the same, use Rotate to give it a new identity.`,
+        confirmLabel: "Finish",
+        dismissLabel: "Not yet",
+      };
+    case "remove":
+      return {
+        title: `Remove “${host.name}”?`,
+        body: `${host.hostId} is cut off within seconds and cannot reconnect. Its stored logs and metrics can no longer be read or deleted in the app. If you want a removed container’s history deleted, do that before you remove the host (runbook §9.7). This cannot be undone.`,
+        confirmLabel: "Remove host",
+        dismissLabel: "Keep it",
+      };
+  }
 }
 
 function PageBanner(props: React.ComponentProps<typeof Banner>): React.JSX.Element {
@@ -393,14 +510,20 @@ type HostDetailsProps = {
   row: HostRow;
   busy: boolean;
   canEnroll: boolean;
+  /** `null` only while there is no admin list, and then `row.admin` is `null` too. */
+  enrollment: AdminHostList["enrollment"] | null;
   onEdit: (host: AdminHost) => void;
+  /** Rotate too: the same action of the issuer. */
   onNewToken: (host: AdminHost) => void;
-  onCancel: (host: AdminHost) => void;
+  onAsk: (action: Asking["action"], host: AdminHost) => void;
 };
 
-function HostDetails({ row, busy, canEnroll, onEdit, onNewToken, onCancel }: HostDetailsProps): React.JSX.Element {
+function HostDetails({ row, busy, canEnroll, enrollment, onEdit, onNewToken, onAsk }: HostDetailsProps): React.JSX.Element {
   const { admin, live } = row;
   const registered = !isPending(row);
+  const shown = admin === null ? null : buttonsOf(admin);
+  const notesId = useId();
+  const reason = (state: ButtonState): string | undefined => (state === "off" ? notesId : undefined); // D8
   const token = admin === null ? null : tokenText(admin);
   return (
     <>
@@ -425,14 +548,26 @@ function HostDetails({ row, busy, canEnroll, onEdit, onNewToken, onCancel }: Hos
               Edit
             </button>
           )}
-          {admin !== null && offersNewToken(admin) && (
-            <button type="button" className="btn" disabled={busy || !canEnroll} onClick={() => onNewToken(admin)}>
+          {admin !== null && shown !== null && shown.token.state !== "absent" && (
+            <button type="button" className="btn" disabled={busy || !canEnroll || shown.token.state === "off"} aria-describedby={reason(shown.token.state)} onClick={() => onNewToken(admin)}>
               <KeyRound />
-              New token
+              {shown.token.label}
+            </button>
+          )}
+          {admin !== null && shown !== null && shown.finish !== "absent" && (
+            <button type="button" className={`btn ${shown.finish === "on" ? "btn--primary" : ""}`} disabled={busy || shown.finish === "off"} aria-describedby={reason(shown.finish)} onClick={() => onAsk("finish", admin)}>
+              <Check />
+              Finish
+            </button>
+          )}
+          {admin !== null && shown !== null && shown.remove !== "absent" && (
+            <button type="button" className="btn btn--danger" disabled={busy || shown.remove === "off"} aria-describedby={reason(shown.remove)} onClick={() => onAsk("remove", admin)}>
+              <Trash2 />
+              Remove
             </button>
           )}
           {admin?.actions.includes("cancel") && (
-            <button type="button" className="btn btn--danger" disabled={busy} onClick={() => onCancel(admin)}>
+            <button type="button" className="btn btn--danger" disabled={busy} onClick={() => onAsk("cancel", admin)}>
               Cancel
             </button>
           )}
@@ -482,7 +617,7 @@ function HostDetails({ row, busy, canEnroll, onEdit, onNewToken, onCancel }: Hos
                 </>
               )}
             </dl>
-            <div className="adm-form" style={{ marginTop: "var(--s-4)" }} data-testid="host-notes">
+            <div className="adm-form" style={{ marginTop: "var(--s-4)" }} id={notesId} data-testid="host-notes">
               {notesOf(row).map((note) => (
                 <p key={note.text}>
                   {withCode(note.text)}
@@ -498,9 +633,49 @@ function HostDetails({ row, busy, canEnroll, onEdit, onNewToken, onCancel }: Hos
           </div>
         </div>
       </section>
-      {/* D-376: one host at a time. D7: the central server's own agents have no remote directory to upgrade. */}
-      {registered && admin !== null && !isManagedByCentral(admin) && <UpgradePanel key={row.hostId} hostId={row.hostId} agentVersion={live?.agentVersion ?? null} />}
+      {/* D-376: one host at a time. The central server's own agents have no remote directory to upgrade. */}
+      {registered && admin !== null && enrollment !== null && !isManagedByCentral(admin) && <HostCommand host={admin} agentVersion={live?.agentVersion ?? null} enrollment={enrollment} />}
     </>
+  );
+}
+
+/** `L2-M5-W24` D10: one upgrade command on screen at a time, and none for a host whose identity is revoked. */
+function HostCommand({ host, agentVersion, enrollment }: { host: AdminHost; agentVersion: string | null; enrollment: AdminHostList["enrollment"] }): React.JSX.Element | null {
+  if (host.state === "removal_interrupted") return null;
+  if (finishHeldBack(host)) return <RestartAgent hostId={host.hostId} enrollment={enrollment} />;
+  return <UpgradePanel key={host.hostId} hostId={host.hostId} agentVersion={agentVersion} command={{ kind: "ready", enrollment }} />;
+}
+
+/** After a removal: the one command for the removed host's machine (D15, D17, D18). The page runs nothing there. */
+function CleanupSheet({ host, retired, fallbackFocus, onClose }: { host: AdminHost; retired: boolean; fallbackFocus: RefObject<HTMLElement | null>; onClose: () => void }): React.JSX.Element {
+  useReturnFocus(fallbackFocus);
+  const elsewhere =
+    `The files are in \`~/${host.hostId}\` unless the agent was installed elsewhere; the install command’s last line named the directory. In that case change ` +
+    "`~/${H:?}` and `~/$H`. A message that an image does not exist is harmless: `:previous` exists only after an upgrade.";
+  return (
+    <Sheet
+      open
+      onClose={onClose}
+      size="wide"
+      title={`“${host.name}” is removed`}
+      footer={
+        <button type="button" className="btn btn--primary" autoFocus onClick={onClose}>
+          Done
+        </button>
+      }
+    >
+      <div className="adm-form">
+        <p>
+          Its identity is revoked and it cannot reconnect. On its machine, paste this to stop the agent and delete its files and images. Until then the agent keeps restarting and is refused each time.
+        </p>
+        <div>
+          <CopyBlock text={cleanupCommand(host.hostId)} copyLabel="Copy the cleanup command" />
+        </div>
+        <p className="t-footnote t-secondary">{withCode(elsewhere)}</p>
+        {!host.holdsOwnKey && <p className="t-footnote t-secondary">{withCode(`On the central server, also delete \`<state>/bundles/${host.hostId}\` if it is there (runbook §5).`)}</p>}
+        {retired && <p className="t-footnote t-secondary">{withCode(RETIRED_FILE_TEXT)}</p>}
+      </div>
+    </Sheet>
   );
 }
 

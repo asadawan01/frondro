@@ -26,6 +26,8 @@ type host struct {
 	protected  issuer.Protection              //
 	ids        *identitystate.HostIdentities  // nil while pending, or when a record does not verify
 	token      *identitystate.EnrollmentToken // nil when there is none, or a void one
+	// previousRevoked: in rotation_waiting, a Finish has begun. The current identity is the only one left.
+	previousRevoked bool
 }
 
 // describe derives the state of the registered or pending host id, or returns nil when it is neither.
@@ -73,7 +75,7 @@ func (s *Service) describe(o *identitystate.Operator, reg identitystate.Registry
 	case ids.Rotation == nil || ids.Rotation.Pub == ids.Current.Pub:
 		h.state = issuer.StateActive
 	default:
-		h.state = issuer.StateRotationWaiting
+		h.state, h.previousRevoked = issuer.StateRotationWaiting, !live(ids.Rotation)
 	}
 	if t := enr.Token(id); t != nil && t.Kind == identitystate.TokenRotate && h.state == issuer.StateActive &&
 		t.Identity == ids.Current.Pub && !h.locked() {
@@ -106,7 +108,8 @@ func (h *host) actions() []issuer.Action {
 		return out
 	}
 	allow(is(issuer.StatePending, issuer.StateActive), issuer.ActionNewToken)
-	allow(is(issuer.StateRotationWaiting, issuer.StateRotationInterrupted) && h.ownKey(), issuer.ActionRestartRotation)
+	// A restart revokes the current identity: once a Finish has begun, that would leave none (spec L2-M5-W24 D33).
+	allow(is(issuer.StateRotationWaiting, issuer.StateRotationInterrupted) && h.ownKey() && !h.previousRevoked, issuer.ActionRestartRotation)
 	allow(h.token != nil, issuer.ActionCancelToken)
 	allow(is(issuer.StatePending), issuer.ActionCancel)
 	allow(is(issuer.StateRotationWaiting), issuer.ActionFinish)
@@ -117,7 +120,7 @@ func (h *host) actions() []issuer.Action {
 // wire is the host as the backend gets it.
 func (h *host) wire(now time.Time) issuer.Host {
 	out := issuer.Host{HostID: h.HostID, Name: h.Name, Description: h.Description, State: h.state, HoldsOwnKey: h.ownKey(),
-		Protected: h.protected, Actions: h.actions(), CLIHint: h.hint}
+		Protected: h.protected, Actions: h.actions(), CLIHint: h.hint, PreviousRevoked: h.previousRevoked}
 	if h.ids != nil && h.ids.Current != nil {
 		at := h.ids.Current.IssuedAt()
 		out.IdentityIssuedAt = &at

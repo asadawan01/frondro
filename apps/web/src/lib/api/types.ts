@@ -46,6 +46,7 @@ export const ErrorCode = {
   // The admin host API's own codes the page branches on (`L2-M5-B12`); every other one shows its `message` (`L2-M5-W23` D22).
   NotFound: "not_found",
   NotPending: "not_pending",
+  NoRotation: "no_rotation",
   OutcomeUnknown: "outcome_unknown",
 } as const;
 
@@ -180,6 +181,12 @@ export type AdminHostProtection = "" | "central_agent" | "multihost_agent" | "la
 export type HostTokenKind = "enroll" | "rotate";
 /** An outstanding token's facts, never its text. */
 export type AdminHostToken = { kind: HostTokenKind; issuedAt: string; expiresAt: string; expired: boolean };
+/**
+ * A rotation that waits for **Finish** (`L2-M5-W24` D1, D5). `restartedAt` is when a new agent session
+ * replaced another one after the identity was issued, as far as the backend saw it: a restart, never
+ * proof of the identity in use. `previousRevoked`: a Finish has begun and only needs completing.
+ */
+export type AdminHostRotation = { restartedAt: string | null; previousRevoked: boolean };
 /** One host of the admin list: its identity and what may be done, with no status, version or last-seen time. */
 export type AdminHost = {
   hostId: string;
@@ -192,6 +199,8 @@ export type AdminHost = {
   token: AdminHostToken | null;
   actions: AdminHostAction[];
   cliHint: string;
+  /** `null` except in `rotation_waiting`. */
+  rotation: AdminHostRotation | null;
 };
 /** Why a new host could not reach central now; `""` = it can. */
 export type EnrollmentProblem = "" | "loopback" | "not_on_certificate";

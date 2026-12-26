@@ -63,7 +63,7 @@ func protectedRoutes(d Deps) []apiRoute {
 	hd := &historyDeleteHandlers{h: hh, deleter: d.HistoryDelete, metrics: d.MetricsHistory, metricsDelete: d.MetricsDelete}
 	mh := &metricsHistoryHandlers{log: log, hosts: d.Hosts, reader: d.MetricsHistory, archive: d.History, now: time.Now}
 	ms := &metricsStatusHandlers{log: log, hosts: d.Hosts, agents: d.AgentRecords, src: d.MetricsStatus, now: time.Now}
-	ah := &adminHostHandlers{log: log, issuer: d.Issuer, central: d.Enrollment}
+	ah := &adminHostHandlers{log: log, issuer: d.Issuer, central: d.Enrollment, agents: d.AgentRecords}
 	return []apiRoute{
 		{"GET /api/v1/me", http.HandlerFunc(h.me)},
 		{"GET /api/v1/users/count", http.HandlerFunc(h.userCount)},

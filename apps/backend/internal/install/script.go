@@ -28,7 +28,7 @@ var commandText string
 const maxLineLen = 79
 
 // uses are the first words of command.txt's lines, in their order.
-var uses = []string{"enroll", "rotate", "upgrade"}
+var uses = []string{"enroll", "rotate", "upgrade", "cleanup"}
 
 var (
 	pinForm     = regexp.MustCompile(`^sha256//[A-Za-z0-9+/]{43}=$`)
@@ -87,7 +87,7 @@ func Command(use string, repl ...string) (string, error) {
 	return strings.NewReplacer(repl...).Replace(strings.Join(lines[use], "\n") + "\n"), nil
 }
 
-// parseCommand reads "<use>: <line to paste>" for the three uses in their order. No line holds #, which an
+// parseCommand reads "<use>: <line to paste>" for the four uses in their order. No line holds #, which an
 // interactive zsh would not take as a comment, or is longer than maxLineLen. An error names the line.
 func parseCommand(text string) (map[string][]string, error) {
 	out := map[string][]string{}
@@ -97,7 +97,7 @@ func parseCommand(text string) (map[string][]string, error) {
 		rank := slices.Index(uses, use)
 		switch {
 		case !ok || rank < 0 || strings.TrimSpace(body) == "":
-			return nil, fmt.Errorf("install command line %d: want enroll: , rotate: or upgrade: and a line to paste", i+1)
+			return nil, fmt.Errorf("install command line %d: want enroll: , rotate: , upgrade: or cleanup: and a line to paste", i+1)
 		case rank < last || rank > last+1 || rank > 0 && len(out[uses[rank-1]]) == 0:
 			return nil, fmt.Errorf("install command line %d: %s: is out of order", i+1, use)
 		case strings.ContainsAny(body, "#\r"):

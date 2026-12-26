@@ -31,12 +31,12 @@ const WIRED_ROUTE_FILES = [
   // The two SRE agent pages (`L2-M3-W05`): not found while `SRE_AGENT_ADDR` is blank, so walked too.
   "app/(app)/sre/page.tsx",
   "app/(app)/sre/[conversationId]/page.tsx",
-  // The twenty-six relays, twenty-five same-origin for the browser plus the bearer-only `mcp` (`L1_DESIGN.md` §5;
+  // The twenty-seven relays, twenty-six same-origin for the browser plus the bearer-only `mcp` (`L1_DESIGN.md` §5;
   // `L1-M5-W13` added `stats/window`, `L1-M6-W14` `mcp`, `L1-M7-W15` the two admin relays, `L1-M9-W17` the three
   // `…/logs` history relays and `archived-containers`, `L1-M9-W21` `admin/archive/status`, `L1-M9-W22`
   // `logs/search` and `logs/histogram`, `L1-M9-B28` `admin/hosts/[hostId]/containers/[containerId]/logs`,
   // `L2-M2-W01` `…/stats/history`, `L2-M2-W03` `admin/metrics/status`,
-  // `L2-M5-W23` the four of `admin/hosts`): reachable, so walked too.
+  // the five of `admin/hosts` in `L2-M5-W23` and `L2-M5-W24`): reachable, so walked too.
   "app/api/auth/login/route.ts",
   "app/api/auth/logout/route.ts",
   "app/api/me/route.ts",
@@ -61,6 +61,7 @@ const WIRED_ROUTE_FILES = [
   "app/api/admin/hosts/[hostId]/route.ts",
   "app/api/admin/hosts/[hostId]/token/route.ts",
   "app/api/admin/hosts/[hostId]/cancel/route.ts",
+  "app/api/admin/hosts/[hostId]/finish/route.ts",
   "app/api/logs/search/route.ts",
   "app/api/logs/histogram/route.ts",
   // The eight SRE agent routes (`L2-M3-W04`): session-checked gRPC and SSE routes, not backend relays (D19).

@@ -36,8 +36,11 @@ const TOKEN: AdminHost["token"] = { kind: "enroll", issuedAt: at(0), expiresAt: 
 const PENDING_ACTIONS: AdminHostAction[] = ["edit", "new_token", "cancel_token", "cancel"];
 const ACTIVE_ACTIONS: AdminHostAction[] = ["edit", "new_token", "remove"];
 const admin = (hostId: string, over: Partial<AdminHost> = {}): AdminHost => ({
-  hostId, name: `Host ${hostId}`, description: "", state: "active", holdsOwnKey: true, protected: "", identityIssuedAt: at(-3600), token: null, actions: ACTIVE_ACTIONS, cliHint: "", ...over,
+  hostId, name: `Host ${hostId}`, description: "", state: "active", holdsOwnKey: true, protected: "", identityIssuedAt: at(-3600), token: null, actions: ACTIVE_ACTIONS, cliHint: "", rotation: null, ...over,
 });
+const ROTATION_ACTIONS: AdminHostAction[] = ["edit", "restart_rotation", "finish", "remove"];
+const waitingHost = (hostId: string, rotation: Partial<NonNullable<AdminHost["rotation"]>> = {}, over: Partial<AdminHost> = {}): AdminHost =>
+  admin(hostId, { state: "rotation_waiting", actions: ROTATION_ACTIONS, rotation: { restartedAt: null, previousRevoked: false, ...rotation }, ...over });
 const pendingHost = (hostId = "host_new", over: Partial<AdminHost> = {}): AdminHost =>
   admin(hostId, { state: "pending", holdsOwnKey: false, identityIssuedAt: null, token: TOKEN, actions: PENDING_ACTIONS, ...over });
 const listOf = (hosts: AdminHost[], problem: EnrollmentProblem = ""): AdminHostList & { version: number } => ({ version: 1, hosts, tokenTtlSeconds: 3600, enrollment: { url: CENTRAL_URL, pin: PIN, problem } });
@@ -46,6 +49,9 @@ type Call = { key: string; body: unknown };
 type Reply = (call: Call) => Response | Promise<Response>;
 const json = (status: number, body: unknown): Response => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 const refusal = (status: number, error: string, message?: string): Response => json(status, { version: 1, error, ...(message === undefined ? {} : { message, changed: false }) });
+/** A change that was made in part: the issuer's own words, which end without a full stop. */
+const NOT_APPLIED = "the revocation is saved, but the NATS server did not take it. Run make down, then make up, then repeat this. Every host stays connected until then";
+const partly = (): Response => json(503, { version: 1, error: "not_applied", message: NOT_APPLIED, changed: true });
 const created: Reply = (call) => {
   const { hostId, name } = call.body as { hostId: string; name: string };
   return json(201, { version: 1, host: pendingHost(hostId, { name }), kind: "enroll", secret: SECRET, expiresAt: EXPIRES });
@@ -127,10 +133,10 @@ async function addHost(view: RenderResult, to: "command" | "wait", name = "Web")
 }
 
 /** D-415's file, read and filled here, so the page is held to the file and not to the web's mirror. */
-function fileCommand(hostId: string, limit: string, secret = SECRET): string {
+function fileCommand(hostId: string, limit: string, secret = SECRET, use = "enroll"): string {
   const file = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..", "backend", "internal", "install", "command.txt");
   const fill: [string, string][] = [["<token>", secret], ["<pin>", PIN], ["<url>", CENTRAL_URL], ["<host_id>", hostId], ["<limit>", limit]];
-  const lines = readFileSync(file, "utf8").replace(/\r/g, "").split("\n").filter((l) => l.startsWith("enroll: ")).map((l) => l.slice("enroll: ".length));
+  const lines = readFileSync(file, "utf8").replace(/\r/g, "").split("\n").filter((l) => l.startsWith(`${use}: `)).map((l) => l.slice(`${use}: `.length));
   return fill.reduce((text, [placeholder, value]) => text.split(placeholder).join(value), lines.join("\n"));
 }
 
@@ -327,8 +333,8 @@ describe("the wait for the first heartbeat (L2-M5-W23)", () => {
 });
 
 describe("the host list (L2-M5-W23)", () => {
-  // W23-L1 (AC3; D1, D2, D7, D14, D15, D-400) — every state has its word and its sentence, and only
-  // the buttons this page can finish. The issuer's other actions show nothing.
+  // W23-L1 (AC3; D7, D15, D-400; L2-M5-W24 D7–D9) — every state has its word and its sentence, and
+  // exactly the buttons the issuer's actions give it, with Rotate and Remove also where they are refused.
   const HINT = "Run: hostctl remove host_a";
   const all: AdminHostAction[] = ["edit", "new_token", "restart_rotation", "cancel_token", "cancel", "finish", "remove"];
   it("W23-L1 — every state has its word, its sentence and exactly its buttons", () =>
@@ -336,13 +342,16 @@ describe("the host list (L2-M5-W23)", () => {
       ["pending", pendingHost("host_a"), {}, ["Pending"], "Waiting for the command to run on the host.", ["Edit", "New token", "Cancel"]],
       ["pending, token expired", pendingHost("host_a", { token: { ...(TOKEN as object), expired: true } as AdminHost["token"] }), {}, ["Pending", "Token expired"], "The host has no usable token.", ["Edit", "New token", "Cancel"]],
       ["pending, no token", pendingHost("host_a", { token: null }), {}, ["Pending", "No token"], "The host has no usable token.", ["Edit", "New token", "Cancel"]],
-      ["active", admin("host_a"), {}, ["Online"], "", ["Edit"]],
-      ["active, never reported", admin("host_a"), { status: "unknown", lastSeenAt: null }, ["Unknown"], "give the host a new identity from the central server: runbook §4", ["Edit"]],
-      ["rotation waiting", admin("host_a", { state: "rotation_waiting", actions: ["edit", "restart_rotation", "finish", "remove"] }), {}, ["Online", "Rotation waiting for Finish"], "runbook §4", ["Edit"]],
-      ["rotation interrupted", admin("host_a", { state: "rotation_interrupted", actions: ["edit", "restart_rotation", "remove"] }), {}, ["Online", "Rotation interrupted"], "runbook §6", ["Edit"]],
-      ["removal interrupted", admin("host_a", { state: "removal_interrupted", actions: ["remove"] }), { status: "offline" }, ["Offline", "Removal interrupted"], "runbook §5", []],
-      ["needs the CLI", admin("host_a", { state: "needs_cli", actions: ["edit", "remove"], cliHint: HINT }), {}, ["Online", "Needs hostctl"], `This host needs a command on the central server: ${HINT}`, ["Edit"]],
-      ["the central agent", admin("host_a", { protected: "central_agent", actions: ["edit"] }), {}, ["Online"], "make up on the central server manages and upgrades this host.", ["Edit"]],
+      ["active", admin("host_a"), {}, ["Online"], "", ["Edit", "Rotate", "Remove"]],
+      ["active, never reported", admin("host_a"), { status: "unknown", lastSeenAt: null }, ["Unknown"], "use Rotate to get a new command", ["Edit", "Rotate", "Remove"]],
+      ["active, with a rotate token", admin("host_a", { token: { ...(TOKEN as object), kind: "rotate" } as AdminHost["token"] }), {}, ["Online"], "", ["Edit", "New token", "Remove"]],
+      ["rotation waiting", waitingHost("host_a"), {}, ["Online", "Rotation waiting for Finish"], "It is not offered yet", ["Edit", "New token", "Finish", "Remove"]],
+      ["rotation by hostctl", waitingHost("host_a", {}, { holdsOwnKey: false, actions: ["edit", "finish", "remove"] }), {}, ["Online", "Rotation waiting for Finish"], "copy the new .creds file to the host first (runbook §4)", ["Edit", "Finish", "Remove"]],
+      ["rotation interrupted", admin("host_a", { state: "rotation_interrupted", actions: ["edit", "restart_rotation", "remove"] }), {}, ["Online", "Rotation interrupted"], "The newer identity is revoked and the older one is valid. Use New token", ["Edit", "New token", "Remove"]],
+      ["rotation interrupted, hostctl", admin("host_a", { state: "rotation_interrupted", actions: ["edit", "remove"] }), {}, ["Online", "Rotation interrupted"], "runbook §6", ["Edit", "Remove"]],
+      ["removal interrupted", admin("host_a", { state: "removal_interrupted", actions: ["remove"] }), { status: "offline" }, ["Offline", "Removal interrupted"], "Remove it again to complete the removal.", ["Remove"]],
+      ["needs the CLI", admin("host_a", { state: "needs_cli", actions: ["edit", "remove"], cliHint: HINT }), {}, ["Online", "Needs hostctl"], `This host needs a command on the central server: ${HINT}`, ["Edit", "Remove"]],
+      ["the central agent", admin("host_a", { protected: "central_agent", actions: ["edit"] }), {}, ["Online"], "make up on the central server manages and upgrades this host.", ["Edit", "Rotate", "Remove"]],
       ["pending with every action", pendingHost("host_a", { actions: all }), {}, ["Pending"], "", ["Edit", "New token", "Cancel"]],
     ], async (_why, host, live, badges, note, shown) => {
       serve({ [LIST]: () => json(200, listOf([host])) });
@@ -400,7 +409,7 @@ describe("the host list (L2-M5-W23)", () => {
     expect([buttons(await select(view, "host_a")), addButton(view).disabled, view.queryByTestId("upgrade-panel")]).toEqual([[], true, null]);
     up = true;
     await click(view.container, "Try again");
-    expect([buttons(view.getByRole("region", { name: /details$/ })), addButton(view).disabled, view.queryByText("The issuer service does not answer.")]).toEqual([["Edit"], false, null]);
+    expect([buttons(view.getByRole("region", { name: /details$/ })), addButton(view).disabled, view.queryByText("The issuer service does not answer.")]).toEqual([["Edit", "Rotate", "Remove"], false, null]);
   });
 
   // W23-L4 (AC5; D25, EB 10) — a central server no new host could reach hands out no token: both
@@ -550,4 +559,245 @@ describe("a pending host, and Edit (L2-M5-W23)", () => {
     expect(viewer.getByRole("alert").textContent).toBe("Only an administrator can manage hosts.");
     expect([viewer.queryAllByTestId("host-row").length, viewer.queryByRole("button", { name: "Add Host" }), calls]).toEqual([0, null, []]);
   });
+});
+
+describe("Rotate, Finish and Remove (L2-M5-W24)", () => {
+  const TOKEN_ROUTE = "POST /api/admin/hosts/host_a/token";
+  const FINISH_ROUTE = "POST /api/admin/hosts/host_a/finish";
+  const REMOVE_ROUTE = "DELETE /api/admin/hosts/host_a";
+  const LIVE = [makeHost("host_a", { agentVersion: CENTRAL_VERSION })];
+  const RESTARTED = { restartedAt: at(30) };
+  const issued = (kind = "rotate", secret = SECRET): Response => json(201, { version: 1, hostId: "host_a", kind, secret, expiresAt: EXPIRES });
+  const details = (view: RenderResult): HTMLElement => view.getByRole("region", { name: /details$/ });
+  const button = (scope: HTMLElement, name: string): HTMLButtonElement => within(scope).getByRole<HTMLButtonElement>("button", { name });
+  const reasonOf = (element: HTMLElement): string => document.getElementById(element.getAttribute("aria-describedby") ?? "")?.textContent ?? "";
+
+  // W24-F1 (AC1, AC2; D4, D5, D10) — an unfinished rotation is there on every load. Finish is held back,
+  // with the reason and the command that restarts the agent, until a restart was seen or a Finish has begun.
+  it("W24-F1 — after a reload too, Finish is off with its reason and the restart command until a restart was seen", () =>
+    each<[string, AdminHost, string, boolean, string]>([
+      ["held back", waitingHost("host_a"), CENTRAL_VERSION, false, "the backend has not seen the agent restart"],
+      ["held back, another version", waitingHost("host_a"), "v0.1.0", false, "the backend has not seen the agent restart"],
+      ["restarted", waitingHost("host_a", RESTARTED), CENTRAL_VERSION, true, "That alone does not show which identity it uses."],
+      ["a Finish has begun", waitingHost("host_a", { previousRevoked: true }), CENTRAL_VERSION, true, "Choose Finish again to complete it."],
+    ], async (_why, host, agentVersion, offered, note) => {
+      serve({ [LIST]: () => json(200, listOf([host])) });
+      const load = async (): Promise<RenderResult> => {
+        const view = await mount([makeHost("host_a", { agentVersion })]);
+        const finish = button(await select(view, "host_a"), "Finish");
+        expect(finish.disabled).toBe(!offered);
+        expect(view.getByTestId("host-notes").textContent).toContain(note);
+        if (!offered) expect(reasonOf(finish)).toContain(note);
+        expect(view.queryByTestId("upgrade-panel")).toBeNull();
+        expect(view.queryByTestId("restart-agent")?.querySelector("code")?.textContent).toBe(offered ? undefined : fileCommand("host_a", "", "", "upgrade"));
+        return view;
+      };
+      (await load()).unmount();
+      return load(); // the reload: nothing was kept in the browser
+    }));
+
+  // W24-F2 (AC1; D23, D24, D28) — Finish asks first. A push that failed says what the issuer says, the
+  // reloaded host still offers Finish, and the repeat completes it.
+  it("W24-F2 — a failed Finish shows the issuer's way on, is still offered, and the repeat completes it", async () => {
+    let host = waitingHost("host_a", RESTARTED);
+    let reply = partly;
+    const { calls, count } = serve({ [LIST]: () => json(200, listOf([host])), [FINISH_ROUTE]: () => reply() });
+    const view = await mount(LIVE);
+    await select(view, "host_a");
+    const ask = async (answer: string): Promise<void> => {
+      await click(details(view), "Finish");
+      await click(dialog("Finish the rotation of “Host host_a”?"), answer);
+    };
+    await click(details(view), "Finish");
+    expect(dialog("Finish the rotation of “Host host_a”?").textContent).toContain("If the agent still uses it, the host is cut off.");
+    await click(dialog("Finish the rotation of “Host host_a”?"), "Not yet");
+    expect(calls.map((c) => c.key)).toEqual([LIST]);
+
+    host = waitingHost("host_a", { previousRevoked: true }); // make down emptied the backend's memory of the restart
+    await ask("Finish");
+    expect(view.getByText(`${NOT_APPLIED}. The list was loaded again.`)).toBeTruthy();
+    expect(view.container.textContent).not.toContain("check it before you repeat this");
+    expect([count(FINISH_ROUTE), count(LIST), button(details(view), "Finish").disabled]).toEqual([1, 2, false]);
+
+    reply = () => refusal(409, "no_rotation", "no rotation of host host_a waits to be finished");
+    await ask("Finish");
+    expect(view.getByText("No rotation of “Host host_a” is waiting any more. The list was loaded again.")).toBeTruthy();
+    expect(count(LIST)).toBe(3);
+
+    reply = () => json(200, { version: 1, host: admin("host_a"), retiredFile: "creds/agent-host_a.creds" });
+    await ask("Finish");
+    expect(calls.at(-1), "sent without a body").toEqual({ key: FINISH_ROUTE, body: undefined });
+    expect(row(view, "host_a").textContent).not.toContain("Rotation waiting");
+    const text = view.container.textContent ?? "";
+    expect([text.includes("Only the new identity works. The old key is revoked. Its file on the central server is deleted at the next make up."), text.includes("creds/agent"), buttons(details(view))]).toEqual([true, false, ["Edit", "Rotate", "Remove"]]);
+  });
+
+  // W24-R1 (AC5; D-420, D32, invariant 13) — Rotate shows one command with the token, and after Close the
+  // token is nowhere. A token that starts no rotation is dropped unseen.
+  it("W24-R1 — Rotate shows its token once, in the one command; after Close it is nowhere, and an enroll token never shows", async () => {
+    let kind = "rotate";
+    const { calls, count } = serve({ [LIST]: () => json(200, listOf([admin("host_a")])), [TOKEN_ROUTE]: () => issued(kind) });
+    const view = await mount(LIVE);
+    button(await select(view, "host_a"), "Rotate").focus();
+    await click(details(view), "Rotate");
+    const sheet = dialog("Rotate Host host_a");
+    expect(sheet.textContent).toContain("Its old one keeps working until you choose Finish");
+    expect(sheet.querySelectorAll(".codeblock")).toHaveLength(0);
+    await click(sheet, "Make New Token");
+    expect(calls.at(-1)).toEqual({ key: TOKEN_ROUTE, body: { restartRotation: false } });
+    expect([sheet.querySelectorAll(".codeblock").length, block(sheet), html().split(SECRET).length - 1]).toEqual([1, fileCommand("host_a", "", SECRET, "rotate"), 1]);
+    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.mouseDown(document.querySelector(".scrim") as Element);
+    expect(block(sheet), "Escape and the scrim do nothing").toContain(SECRET);
+
+    const gone = (): boolean[] => [html(), window.location.href, JSON.stringify([{ ...localStorage }, { ...sessionStorage }])].map((text) => text.includes(SECRET));
+    await click(sheet, "Close");
+    expect([view.queryByRole("dialog"), gone()]).toEqual([null, [false, false, false]]);
+    expect(document.activeElement, "the focus returns to the opener").toBe(button(details(view), "Rotate"));
+
+    kind = "enroll";
+    const lists = count(LIST);
+    await click(details(view), "Rotate");
+    await click(dialog("Rotate Host host_a"), "Make New Token");
+    expect([view.queryByRole("dialog"), gone(), count(LIST) - lists]).toEqual([null, [false, false, false], 1]);
+    expect(view.getByText("so its new token is not shown", { exact: false })).toBeTruthy();
+  });
+
+  // W24-R2 (AC2; D3, D30, invariant 5) — the wait moves by itself, reads the admin list alone, ends when
+  // the agent has restarted or the host has changed, and never finishes the rotation itself.
+  it("W24-R2 — the wait goes from waiting to enrolled to restarted by itself, ends there, and Finish… only asks", async () => {
+    let hosts = [admin("host_a")];
+    const { calls, count } = serve({ [LIST]: () => json(200, listOf(hosts)), [TOKEN_ROUTE]: () => issued() });
+    const view = await mount(LIVE);
+    const toWait = async (opener: string, name: string): Promise<HTMLElement> => {
+      await click(details(view), opener);
+      await click(dialog(name), "Make New Token");
+      await click(dialog(name), "Continue");
+      return dialog(name);
+    };
+    await select(view, "host_a");
+    const sheet = await toWait("Rotate", "Rotate Host host_a");
+    const title = (scope: HTMLElement): string | null | undefined => scope.querySelector(".adm-wait h3")?.textContent;
+    expect(title(sheet)).toBe("Waiting for the host…");
+    hosts = [waitingHost("host_a")];
+    await tick(WAIT_INTERVAL_MS);
+    expect([title(sheet), buttons(sheet)]).toEqual(["New identity issued, waiting for the agent to restart…", ["Show the Command", "Close"]]);
+    hosts = [waitingHost("host_a", RESTARTED)];
+    await tick(WAIT_INTERVAL_MS);
+    expect(title(sheet)).toBe("The agent has restarted");
+    expect(sheet.textContent).toContain("That alone does not show which identity it uses.");
+
+    const before = calls.length;
+    await tick(4 * WAIT_INTERVAL_MS);
+    expect([calls.length - before, count(LIST), count(FLEET)], "one read at once, one per interval, none after the end").toEqual([0, 4, 0]);
+    await click(sheet, "Finish…");
+    const confirmation = dialog("Finish the rotation of “Host host_a”?");
+    expect([calls.length - before, document.activeElement], "it only asks, and the question has the focus").toEqual([0, button(confirmation, "Finish")]);
+    await click(confirmation, "Not yet");
+
+    hosts = [admin("host_a")];
+    await click(view.container, "Reload");
+    const again = await toWait("Rotate", "Rotate Host host_a");
+    hosts = [];
+    await tick(WAIT_INTERVAL_MS);
+    expect(title(again)).toBe("This host has changed in the meantime");
+    const reads = count(LIST);
+    await tick(4 * WAIT_INTERVAL_MS);
+    expect(count(LIST) - reads).toBe(0);
+  });
+
+  // W24-R3 (AC2; D20, D21, D24) — New token on an unfinished rotation says first what it cuts off, and
+  // stays there after a failure that changed something.
+  it("W24-R3 — New token on an unfinished rotation warns first, restarts it, and stays offered after a failed push", () =>
+    each<[string, AdminHost, string]>([
+      ["waiting", waitingHost("host_a"), "the newer identity is revoked at once. If the agent already uses it, the host is cut off"],
+      ["interrupted", admin("host_a", { state: "rotation_interrupted", actions: ["edit", "restart_rotation", "remove"] }), "The last rotation was cut off. A new token clears it"],
+    ], async (_why, host, warning) => {
+      let reply = partly;
+      let hosts = [host];
+      const { calls, count } = serve({ [LIST]: () => json(200, listOf(hosts)), [TOKEN_ROUTE]: () => reply() });
+      const view = await mount(LIVE);
+      await click(await select(view, "host_a"), "New token");
+      const sheet = dialog("New token for Host host_a");
+      expect(sheet.textContent).toContain(warning);
+      expect(count(TOKEN_ROUTE)).toBe(0);
+      hosts = [admin("host_a", { state: "rotation_interrupted", actions: ["edit", "restart_rotation", "remove"] })];
+      await click(sheet, "Make New Token");
+      expect([calls.find((c) => c.key === TOKEN_ROUTE)?.body, within(sheet).getByRole("alert").textContent, count(LIST)]).toEqual([{ restartRotation: true }, `${NOT_APPLIED}. The list was loaded again.`, 2]);
+      expect(button(details(view), "New token").disabled).toBe(false);
+      reply = () => issued();
+      await click(sheet, "Make New Token");
+      expect(block(sheet)).toBe(fileCommand("host_a", "", SECRET, "rotate"));
+      return view;
+    }));
+
+  // W24-X1 (AC1, AC3; D23, D25, D27, EB 6) — Remove says what is lost before it sends anything. A failed
+  // push leaves the row with Remove; the repeat, or a 404, brings the pinned cleanup command.
+  it("W24-X1 — Remove asks first, is offered again after a failed push, and ends with the cleanup command", () =>
+    each<[string, () => Response, boolean]>([
+      ["removed", () => json(200, { version: 1, retiredFile: "creds/agent-host_a.creds" }), true],
+      ["already gone", () => refusal(404, "not_found", "host host_a is neither registered nor pending"), false],
+    ], async (_why, last, retired) => {
+      let hosts = [admin("host_a"), admin("host_b")];
+      let reply = partly;
+      const { calls, count } = serve({ [LIST]: () => json(200, listOf(hosts)), [REMOVE_ROUTE]: () => reply() });
+      const view = await mount([...LIVE, makeHost("host_b", { agentVersion: CENTRAL_VERSION })]);
+      await select(view, "host_a");
+      const ask = async (answer: string): Promise<string> => {
+        await click(details(view), "Remove");
+        const question = dialog("Remove “Host host_a”?");
+        const text = question.textContent ?? "";
+        await click(question, answer);
+        return text;
+      };
+      const words = await ask("Keep it");
+      for (const part of ["Host host_a", "host_a is cut off", "can no longer be read or deleted in the app"]) expect(words).toContain(part);
+      expect(calls.map((c) => c.key)).toEqual([LIST]);
+
+      reply = () => refusal(502, "bad_gateway"); // nobody knows
+      await ask("Remove host");
+      expect(view.getByText("If the host is no longer listed, it is removed; runbook §5 has the cleanup", { exact: false })).toBeTruthy();
+      reply = partly;
+      hosts = [admin("host_a", { state: "removal_interrupted", actions: ["remove"] }), admin("host_b")];
+      await ask("Remove host");
+      expect([view.queryByText(`${NOT_APPLIED}. The list was loaded again.`) !== null, count(LIST), view.queryByRole("dialog")]).toEqual([true, 3, null]);
+      expect([row(view, "host_a").textContent?.includes("Removal interrupted"), buttons(details(view)), view.queryByTestId("upgrade-panel")]).toEqual([true, ["Remove"], null]);
+
+      reply = last;
+      await ask("Remove host");
+      expect(calls.at(-1), "sent without a body").toEqual({ key: REMOVE_ROUTE, body: undefined });
+      const sheet = dialog("“Host host_a” is removed");
+      expect(view.getAllByTestId("host-row")).toHaveLength(1);
+      expect([sheet.querySelectorAll(".codeblock").length, block(sheet)]).toEqual([1, fileCommand("host_a", "", "", "cleanup")]);
+      expect(sheet.textContent?.includes("The old key is revoked.")).toBe(retired);
+      expect(router.refresh, "the backend may still know the host").not.toHaveBeenCalled();
+      await click(sheet, "Done");
+      expect([router.refresh.mock.calls.length, view.queryByRole("dialog"), count(LIST)]).toEqual([1, null, 3]);
+      return view;
+    }));
+
+  // W24-P1 (AC3; D7, D8, D26) — a refused button is there, off, and leads to its reason. A central problem
+  // stops new tokens only.
+  it("W24-P1 — protected hosts show Rotate and Remove off with the reason; a central problem stops only Rotate", () =>
+    each<[string, Partial<AdminHost>, EnrollmentProblem, [boolean, boolean], string]>([
+      ["central_agent", { protected: "central_agent", actions: ["edit"] }, "", [true, true], "It cannot be rotated or removed here."],
+      ["multihost_agent", { protected: "multihost_agent", actions: ["edit"] }, "", [true, true], "It cannot be rotated or removed here."],
+      ["last_host", { protected: "last_host", actions: ["edit", "new_token"] }, "", [false, true], "This is the last registered host"],
+      ["a central problem", {}, "loopback", [true, false], ""],
+    ], async (_why, over, problem, off, reason) => {
+      serve({ [LIST]: () => json(200, listOf([admin("host_a", over)], problem)) });
+      const view = await mount(LIVE);
+      const scope = await select(view, "host_a");
+      const both = [button(scope, "Rotate"), button(scope, "Remove")];
+      expect(both.map((b) => b.disabled)).toEqual(off);
+      if (reason !== "") expect(both.map((b) => reasonOf(b).includes(reason))).toEqual(off);
+      else expect(view.getByText("no host can get a new token", { exact: false })).toBeTruthy();
+      if (problem === "") return view;
+      view.unmount();
+      serve({ [LIST]: () => json(200, listOf([waitingHost("host_a", RESTARTED)], problem)) });
+      const waiting = await mount(LIVE);
+      const now = await select(waiting, "host_a");
+      expect(["New token", "Finish", "Remove"].map((name) => button(now, name).disabled)).toEqual([true, false, false]);
+      return waiting;
+    }));
 });

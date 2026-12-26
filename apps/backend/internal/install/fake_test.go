@@ -77,7 +77,7 @@ func writeTool(t *testing.T, bin, name, body string) {
 }
 
 // fakeDocker keeps tags, images and containers as small files under $FAKE and knows exactly the calls of
-// install.sh. What it says about names and IDs was measured on a real engine; the container-host test repeats it.
+// install.sh and of the cleanup lines. What it says about names and IDs was measured on a real engine; the container-host test repeats it.
 const fakeDocker = `
 printf 'docker %s\n' "$*" >>"$FAKE/calls"
 if [ "$1" = logs ]; then # asked once for each second of the wait: builtins only, no new process
@@ -108,6 +108,12 @@ case "$*" in
   'compose --project-directory '*' config --quiet')
     [ ! -e "$FAKE/old-compose" ] && [ -s "$5" ] && [ -s "$7" ] ;;
   'compose --env-file agent.env up -d --force-recreate') start ;;
+  'compose --env-file agent.env down')
+    [ -e agent.env ] || { echo "fake: couldn't find env file: agent.env" >&2; exit 1; }
+    for c in "$FAKE"/engine/containers/*; do
+      [ -d "$c" ] && [ "$(cat "$c/project")" = obs-agent ] && rm -rf "$c"
+    done
+    exit 0 ;;
   'compose --env-file agent.env ps -a -q agent')
     for c in "$FAKE"/engine/containers/*; do
       [ -d "$c" ] && [ "$(cat "$c/project")" = obs-agent ] && basename "$c"
@@ -128,15 +134,19 @@ case "$*" in
     echo "sha256:$(id_of "$5")" ;;
   "tag "*" $agent"*) id=$(id_of "$2") && echo "$id" >"$(file_of "$3")" ;;
   "image rm $agent"*)
-    f=$(file_of "$3"); [ -e "$f" ] || { echo 'fake: no such image' >&2; exit 1; }
-    id=$(cat "$f")
-    if [ "$(cat "$FAKE"/engine/tags/* | grep -c "^$id\$")" = 1 ]; then
-      if cat "$FAKE"/engine/containers/*/image 2>/dev/null | grep -q "^$id\$"; then
-        echo 'fake: image is being used by running container' >&2; exit 1
+    shift 2; failed=0 # a name that cannot go does not stop the others
+    for name; do
+      f=$(file_of "$name"); [ -e "$f" ] || { echo "fake: no such image: $name" >&2; failed=1; continue; }
+      id=$(cat "$f")
+      if [ "$(cat "$FAKE"/engine/tags/* | grep -c "^$id\$")" = 1 ]; then
+        if cat "$FAKE"/engine/containers/*/image 2>/dev/null | grep -q "^$id\$"; then
+          echo 'fake: image is being used by running container' >&2; failed=1; continue
+        fi
+        rm "$FAKE/engine/images/$id"
       fi
-      rm "$FAKE/engine/images/$id"
-    fi
-    rm "$f" ;;
+      rm "$f"
+    done
+    exit "$failed" ;;
   'load -i '*)
     [ ! -e "$FAKE/load-fails" ] || { echo 'fake: invalid tar header' >&2; exit 1; }
     id=$(cat "$3"); echo image >"$FAKE/engine/images/$id"; echo "$id" >"$FAKE/engine/tags/latest"
@@ -269,6 +279,12 @@ func (m *machine) paste(use, token, host, limit string) (int, string) {
 	if err != nil {
 		m.t.Fatal(err)
 	}
+	return m.run(block)
+}
+
+// run runs block in a shell of this machine: its HOME is m.home, and its docker and curl are the fakes.
+func (m *machine) run(block string) (int, string) {
+	m.t.Helper()
 	for _, name := range []string{"calls", "env", "stdin"} {
 		if err := os.Remove(filepath.Join(m.fake, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			m.t.Fatal(err)

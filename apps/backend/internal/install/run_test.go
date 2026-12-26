@@ -424,3 +424,57 @@ func TestScriptWayBack(t *testing.T) {
 		}
 	})
 }
+
+// TestCleanupLines (spec L2-M5-W24, T3): the lines to paste after a removal take the named host's agent, its
+// directory and its images off the machine. On another machine, or without their first line, they do nothing (AC5).
+func TestCleanupLines(t *testing.T) {
+	t.Parallel()
+	installed := func(previous bool) *machine {
+		m := newMachine(t)
+		m.installed()
+		if previous { // no container uses it, so nothing but the lines themselves protects it
+			m.set("engine/images/"+imageB, "image\n")
+			m.set("engine/tags/previous", imageB+"\n")
+		}
+		m.container("other", "web", "cccc", "/srv/web", "")
+		m.set("engine/images/cccc", "image\n")
+		writeFile(t, filepath.Join(m.home, "notes.txt"), "mine\n")
+		return m
+	}
+	for _, previous := range []bool{true, false} {
+		m := installed(previous)
+		_, out := m.paste("cleanup", "", testHost, "")
+		if names := m.homeEntries(); !slices.Equal(names, []string{"notes.txt"}) {
+			t.Errorf("previous %v: the home holds %v; want the other file alone\n%s", previous, names, out)
+		}
+		var left []string
+		for path := range m.listing() {
+			if rel, err := filepath.Rel(filepath.Join(m.fake, "engine"), path); err == nil && strings.Count(filepath.ToSlash(rel), "/") == 1 && !strings.HasPrefix(rel, "..") {
+				left = append(left, filepath.ToSlash(rel))
+			}
+		}
+		if slices.Sort(left); !slices.Equal(left, []string{"containers/other", "images/cccc"}) {
+			t.Errorf("previous %v: the engine holds %v; want nothing of the agent and all of the rest\n%s", previous, left, out)
+		}
+		if strings.Contains(out, "no such image") == previous {
+			t.Errorf("previous %v: the output is\n%s", previous, out)
+		}
+	}
+
+	block, err := Command("cleanup", "<host_id>", testHost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, withoutID, _ := strings.Cut(block, "\n")
+	for name, lines := range map[string]string{
+		"another host's machine": strings.Replace(block, "H="+testHost, "H=host-2", 1),
+		"the first line missing": withoutID,
+	} {
+		m := installed(true)
+		before := m.listing()
+		if code, out := m.run(lines); code == 0 {
+			t.Errorf("%s: exit 0; want a failure\n%s", name, out)
+		}
+		m.unchanged(before)
+	}
+}

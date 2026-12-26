@@ -1,7 +1,7 @@
 /**
  * The admin relays' shared guard and pipe (`L1-M7-W15`, 🔶21 (1a)): `app/api/admin/mcp-tokens`
- * and `…/[tokenId]`, the history delete, and the four relays of `app/api/admin/hosts` that take a
- * change (`L2-M5-W23`). Server-only: it imports `backend.ts`, so a Client Component never imports it.
+ * and `…/[tokenId]`, the history delete, and the five relays of `app/api/admin/hosts` that take a
+ * change (`L2-M5-W23`, `L2-M5-W24`). Server-only: it imports `backend.ts`, so a Client Component never imports it.
  *
  * A relay is a pipe, never a second judge (D-135): the backend checks the session, the admin role,
  * the media type and its own 4 KiB body limit, and every one of those answers passes through. The

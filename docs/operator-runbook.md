@@ -737,9 +737,12 @@ its `agent.env`, its `.creds` and `ca.crt`: the pack replaces only the image, th
 README. Each version keeps its own directory under `<state>/upgrade/`, so an older pack can be installed
 the same way. A directory no host needs can be deleted.
 
-An administrator finds these commands filled in for each host on its page in the dashboard, under
-**Upgrade this host**, shown while the host's version badge says it differs from the central stack or
-its version is unknown. After `up -d`, reload the host's page to confirm the badge has cleared.
+An administrator finds **Upgrade this host** in the dashboard, on the host's own page and on **Hosts &
+Agents**, while the host's version badge says it differs from the central stack or its version is
+unknown. The panel leads with one command to paste on the host: it downloads the image and the unit
+from the central server, and the host keeps its `agent.env`, its `.creds` and `ca.crt`. The steps of
+this section are folded under it, filled in for the host. After either way, reload the page to confirm
+the badge has cleared.
 
 A host whose agent predates the log archive backfills every log line Docker still holds on its first
 start. To set a floor first, append `LOG_ARCHIVE_BACKFILL_MAX_AGE` to its `agent.env` (for example
