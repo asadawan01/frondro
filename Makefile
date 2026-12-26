@@ -132,7 +132,7 @@ RESOLVE_STACK_VERSION = ver='$(subst ','\'',$(STACK_VERSION))'; \
 	case "$$ver" in -*|*[!0-9A-Za-z._+-]*) echo "make $@: version \"$$ver\" is not a usable image version (letters, digits, . _ + -, at most 64 bytes, not starting with -)" >&2; exit 2;; esac; \
 	if [ $${\#ver} -gt 64 ]; then echo "make $@: version \"$$ver\" is longer than 64 bytes" >&2; exit 2; fi
 
-.PHONY: build test test-integration test-exclusive lint fmt up issuer-unlock down logs disk-check install-files pki agent-bundle agent-upgrade-pack version drills proto proto-check gates web-deps python-deps python-env-check python-lint python-typecheck python-test sre-config-valid
+.PHONY: build test test-integration test-exclusive lint fmt up issuer-unlock down logs disk-check install-files pki agent-bundle agent-upgrade-pack version drills host-drill proto proto-check gates web-deps python-deps python-env-check python-lint python-typecheck python-test sre-config-valid
 
 ## build — compile every Go package in the module
 build:
@@ -484,6 +484,10 @@ version:
 drills: up
 	@echo "==> $(NODE) scripts/drills/drills.mjs $(DRILLS_ARGS)"
 	@$(NODE) scripts/drills/drills.mjs $(DRILLS_ARGS)
+
+## host-drill — a remote host's whole life in containers: enroll, logs, upgrade, rotate, remove (needs Docker; starts a privileged container; touches neither the stack nor its state)
+host-drill:
+	@"$(SHELL)" scripts/drills/host-lifecycle.sh
 
 ## proto / proto-check — protobuf codegen and the proto-generated-fresh gate (scripts/gen-proto.sh); both need uv with
 ## apps/sre-agent/.venv and node with apps/web/node_modules (`make python-deps`, `make web-deps`); never installs (L2-M3-P02)

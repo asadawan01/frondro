@@ -333,3 +333,30 @@ func TestRunbookCheckFires(t *testing.T) {
 		t.Errorf("violations:\n%s\nwant exactly the rules %q", strings.Join(violations, "\n"), want)
 	}
 }
+
+// TestCleanupLinesPinned (spec L2-M5-X15 D21, T14): runbook §5 gives the clean-up of a removed host exactly as
+// the dashboard shows it, from the one list both follow.
+func TestCleanupLinesPinned(t *testing.T) {
+	const list = "apps/backend/internal/install/command.txt"
+	data, err := os.ReadFile(filepath.Join("..", "..", filepath.FromSlash(list)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want []string
+	for _, line := range strings.Split(string(data), "\n") {
+		if text, ok := strings.CutPrefix(strings.TrimSuffix(line, "\r"), "cleanup: "); ok {
+			want = append(want, text)
+		}
+	}
+	if len(want) == 0 {
+		t.Fatalf("%s has no cleanup line", list)
+	}
+	doc, _ := runbookInputs(t)
+	_, section, _ := strings.Cut(doc, "\n## 5. ")
+	section, _, _ = strings.Cut(section, "\n## ")
+	_, fence, found := strings.Cut(section, "```sh\nH=")
+	fence, _, _ = strings.Cut("H="+fence, "\n```")
+	if got := strings.Split(fence, "\n"); !found || !slices.Equal(got, want) {
+		t.Errorf("runbook §5's clean-up lines are\n%s\nwant those of %s:\n%s", fence, list, strings.Join(want, "\n"))
+	}
+}

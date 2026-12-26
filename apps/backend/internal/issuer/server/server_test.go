@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/nats-io/jwt/v2"
+	"github.com/nats-io/nats.go"
 
 	"github.com/asadawan01/frondro/apps/backend/internal/issuer"
 	"github.com/asadawan01/frondro/internal/identitystate"
@@ -247,6 +248,35 @@ func TestOneTokenOneIdentity(t *testing.T) {
 			t.Errorf("round %d: %d hosts registered; want %s once, at the end", round, n, id)
 		}
 	}
+}
+
+// TestTokenGivesNoNATSAccess (spec L2-M5-X15, T2): NATS refuses an enrollment token in every way a client can offer
+// it, before and after the token is used. The redemption in between works, so the attempts did not spend the token,
+// and the identity it gives connects (AC4 there; invariant 13).
+func TestTokenGivesNoNATSAccess(t *testing.T) {
+	f := newFixture(t, "host_01").serve(statetest.Options{})
+	c := f.client(f.service())
+	issued, err := c.Create(t.Context(), newTestHost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, key := issued.Token.Reveal(), newIdentity(t)
+	refused := func(when string) {
+		t.Helper()
+		for how, offer := range map[string]nats.Option{"auth token": nats.Token(token), "password": nats.UserInfo(testHost, token), "user name": nats.UserInfo(token, "any"),
+			"user JWT": nats.UserJWT(func() (string, error) { return token, nil }, key.kp.Sign)} {
+			nc, err := nats.Connect(f.url, offer, nats.RootCAs(f.pki.CAFile), nats.NoReconnect())
+			if err == nil {
+				nc.Close()
+				t.Errorf("%s: NATS accepts the token as %s", when, how)
+			} else if !errors.Is(err, nats.ErrAuthorization) {
+				t.Errorf("%s: the token as %s: %s; want an authorization violation", when, how, strings.ReplaceAll(err.Error(), token, "<token>"))
+			}
+		}
+	}
+	refused("unused")
+	f.expectConnects("the identity the token gave", f.mustRedeem(c, issued.Token), true)
+	refused("used")
 }
 
 // redeemRaw posts one redemption and returns the answer as it is on the wire.

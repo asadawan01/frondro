@@ -2,10 +2,13 @@
 # One agent and nothing else: it runs on a machine other than the central stack's, reaches NATS over
 # TLS with this host's own .creds, and opens no inbound port (ARCHITECTURE.md §17 #3, §36).
 #
-# It is not run from this directory. `hostctl bundle <host_id>` (or `make agent-bundle HOST=<id>`)
-# copies it byte for byte into <HOSTCTL_STATE_DIR>/bundles/<id>/, beside agent.env, this host's
-# agent-<id>.creds, the dev CA ca.crt and a README (tracker S4). On the remote host, in that
-# directory:
+# It is not run from this directory. A remote host gets it in one of two ways, byte for byte, beside
+# agent.env, this host's agent-<id>.creds and the CA ca.crt:
+#   - The command that the dashboard shows (Add Host, Rotate, Upgrade) downloads it from the central server
+#     and puts it into ~/<id>/. The host makes its own key there.
+#   - `hostctl bundle <host_id>` (or `make agent-bundle HOST=<id>`) copies it into
+#     <HOSTCTL_STATE_DIR>/bundles/<id>/, with a README (tracker S4); an operator copies that directory to
+#     the host by hand. The command does the same as the two lines there:
 #
 #   docker load -i agent-image.tar
 #   docker compose --env-file agent.env up -d
@@ -19,7 +22,7 @@
 # NATS_URL is per host, so it lives in agent.env and never here; nats-tls-required checks the
 # documented value in agent.env.example (spec D3).
 #
-# The project name is fixed (spec D12): a re-installed bundle, after `hostctl rotate`, replaces the
+# The project name is fixed (spec D12): a new install or bundle, after a rotation, replaces the
 # agent instead of running a second one beside it, which the backend would flag as a duplicate agent.
 name: obs-agent
 
