@@ -82,6 +82,19 @@ describe("SettingsPage", () => {
     }
   });
 
+  // ABOUT's Version is the server's build version from the session, as the Overview's header shows it.
+  it("ABOUT shows the server's version as it is sent, and a dash when there is none", () => {
+    for (const [centralVersion, want] of [["v0.2.0-3-gabc1234", "v0.2.0-3-gabc1234"], ["dev", "dev"], [undefined, "—"]] as const) {
+      const view = render(
+        <SessionProvider initialMe={{ username: "viewer", displayName: "viewer", email: "", role: "viewer", ...(centralVersion === undefined ? {} : { centralVersion }) }}>
+          <SettingsPage defaultBufferMax={50_000} />
+        </SessionProvider>,
+      );
+      expect(view.getByText("Version").nextElementSibling?.textContent, String(centralVersion)).toBe(want);
+      view.unmount();
+    }
+  });
+
   // W12-R8 (L2-M3-W12 AC2, AC3; D1, D5, D11) — the role's lede and badge, the Appearance radiogroup
   // with a Paper and a Graphite pane per option, and the shortcuts sheet keep their words and hooks.
   it("W12-R8 — each role's lede and badge, the appearance thumbnails, and the shortcuts sheet", async () => {
