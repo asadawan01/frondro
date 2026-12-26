@@ -43,7 +43,7 @@ func (e *LockedError) Error() string {
 	by, fix := " (shared/.lock.owner names no side)", "Try again"
 	switch {
 	case e.Side == Host && e.By == Issuer:
-		by, fix = " by the issuer", "If the issuer is running, try again. If it stopped, start it again: it clears its own lock"
+		by, fix = " by the issuer", "If the issuer is running, try again. If it stopped, start it again, or run make issuer-unlock: it clears its own lock"
 	case e.Side == Host && e.By == Host:
 		by, fix = " by another hostctl command", "Wait for that command to end, then try again"
 	case e.Side == Issuer && e.By == Host:

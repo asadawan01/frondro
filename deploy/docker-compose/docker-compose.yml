@@ -26,14 +26,17 @@
 # because compose interpolates the whole file whatever profiles are active and a required key there
 # would break every default `make up` (spec L2-M3-I02 D3). Its one env secret, OPENAI_API_KEY,
 # defaults to empty and reaches sre-agent only.
-# There are four file secrets, each minted once by `hostctl init` and bound as a single read-only file:
+# There are six file secrets, each minted once by `hostctl init` and bound as a single read-only file:
 # the log store's Basic Auth password, <HOSTCTL_STATE_DIR>/secrets/logstore_password, which reaches
 # logstore, archiver and backend only (spec L1-M8-I12 D4, D5; the backend's history reads, L1-M9-B26),
 # and the store's delete key, <HOSTCTL_STATE_DIR>/secrets/logstore_delete_key, which reaches logstore and
 # backend only, never archiver (the admin history delete, spec L1-M9-B28 D4); the metric stores' Basic
 # Auth password, <HOSTCTL_STATE_DIR>/secrets/metricstore_password, and their delete/force-merge key,
 # <HOSTCTL_STATE_DIR>/secrets/metricstore_delete_key, each of which reaches metricstore,
-# metricstore_rollup, metrics-writer and (from L2-M2-B05) backend only (spec L2-M1-I01 D4, D9).
+# metricstore_rollup, metrics-writer and (from L2-M2-B05) backend only (spec L2-M1-I01 D4, D9); the
+# web <-> sre-agent secret, <HOSTCTL_STATE_DIR>/secrets/sre_agent_shared_secret (spec L2-M3-S08 D3); and the
+# backend <-> issuer secret, <HOSTCTL_STATE_DIR>/secrets/issuer_shared_secret, which reaches backend and
+# issuer only (spec L2-M5-B11).
 # metrics-writer.creds reaches metrics-writer only.
 # Published ports: backend (8080) binds 127.0.0.1 only. nats (4222) binds NATS_PUBLISH_ADDR (default
 # 127.0.0.1; `make up` refuses 0.0.0.0 and IPv6), never PUBLISH_ADDR, so remote agents reach it over
@@ -51,9 +54,10 @@
 # Operator mode (L1-M1-X04): nats loads `hostctl init`'s nats/operator.conf beside its conf and
 # holds no user or password. Each identity's .creds (`hostctl init`: backend, provisioner;
 # `hostctl add <id>`: agent-<id>) reaches only its own service, as a single read-only file at that
-# service's NATS_CREDS_FILE; provisioner.creds and operator/ reach no container (the provisioner
-# runs on the host). The backend reads the host registry through the registry/ directory bind,
-# the one directory bind. `make down` keeps nats-data: a volume from before operator mode keeps
+# service's NATS_CREDS_FILE; provisioner.creds reaches no container (the provisioner runs on the host).
+# operator/ is never mounted as a directory; its agent-signer.nk alone reaches the issuer, as one
+# read-only file (spec L2-M5-B11 D8). The backend reads the host registry through the registry/ directory
+# bind, the backend's one directory bind; the issuer's four are listed below. `make down` keeps nats-data: a volume from before operator mode keeps
 # its old global-account streams on disk, unused; after `make down`,
 # `docker volume rm docker-observability_nats-data` reclaims them. `make down` keeps mcp-tokens as
 # it keeps nats-data, and `docker volume rm docker-observability_mcp-tokens` deletes every MCP
@@ -68,7 +72,7 @@
 # (`hostctl init`), passes the one disk flag it derives as LOGSTORE_DISK_FLAG/_VALUE, and runs
 # `make disk-check` last; a bare `docker compose up` skips both (a size then reads decimal). `make down`
 # keeps logstore-data; after `make down`, `docker volume rm docker-observability_logstore-data` deletes
-# the whole archive. Neither service has a restart policy, like every central service (spec R4).
+# the whole archive. Neither service has a restart policy, like every central service except the issuer (spec R4).
 #
 # Metrics history (L2-M1-I01; L2_SCOPE.md §3.1.6, 🔶8): metricstore (the raw tier) and
 # metricstore_rollup (the rollup tier) are the pinned open-source single-node VictoriaMetrics, each on
@@ -80,7 +84,7 @@
 # `make down` keeps metricstore-data and metricstore-rollup-data; after `make down`,
 # `docker volume rm docker-observability_metricstore-data` and
 # `docker volume rm docker-observability_metricstore-rollup-data` delete the history. None of the three
-# services has a restart policy, like every central service (spec R4, an open owner question).
+# services has a restart policy, like every central service except the issuer (spec R4, an open owner question).
 #
 # SRE agent (L2-M3-I02; L2_SCOPE.md §3.1.7, 🔶9): sre-agent runs only under the `sre` profile and is
 # built from apps/sre-agent alone. It publishes no port, mounts no Docker socket, holds no NATS
@@ -89,15 +93,29 @@
 # limits (SRE_AGENT_CPUS, SRE_AGENT_MEMORY_LIMIT), and writes only its own named volume
 # sre-agent-state, which no other service mounts. `make down` keeps sre-agent-state; after
 # `make down`, `docker volume rm docker-observability_sre-agent-state` deletes the agent's state. No
-# restart policy, as for every central service. It reads the backend's MCP endpoint as the sre-agent user,
+# restart policy, as for every central service except the issuer. It reads the backend's MCP endpoint as the sre-agent user,
 # whose token is a 0600 file on sre-agent-state written by `sre-agent mcp set-token` (its path fixed here,
 # never read from .env), and it starts after backend is healthy (L2-M3-S02 D2, D3).
+#
+# Issuer (L2-M5-B11; L2_SCOPE.md §3.4.4, 🔶19): adds, rotates and removes remote hosts and issues their
+# enrollment tokens, for the backend alone. It runs /issuer from the backend's image, publishes no port,
+# mounts no Docker socket, and joins only the internal network issuer, which only it, nats and backend join.
+# It works on the identity state hostctl owns, under the lock both share, so shared/, nats/ and registry/ are
+# writable; issuer/ and three single files are read-only; operator.nk, ca.key and creds/ never reach it. It
+# runs with a read-only root and CPU and memory bounds, as ISSUER_USER, the owner of the state directory's
+# shared/: `hostctl init` decides it and `make up` passes it on; on Linux a bare `docker compose up` uses the
+# default, which may not be that owner, and then every host operation fails (state_invalid). It is the one
+# central service with a restart policy (spec D6): after a crash or a power cut only its own next start clears
+# the lock it left, and `make up` waits for that lock; `make issuer-unlock` clears it by hand. No service
+# depends on it and its health is liveness only, so it can neither stop the stack nor fail `make up`.
 
 name: docker-observability
 
 services:
   nats:
     image: nats:2.14.6-alpine
+    # default for the backend, the agents and the other clients; issuer for the issuer alone (spec L2-M5-B11).
+    networks: [default, issuer]
     command: ["nats-server", "--config", "/etc/nats/nats-server.conf"]
     volumes:
       - ../nats/nats-server.conf:/etc/nats/nats-server.conf:ro
@@ -225,9 +243,15 @@ services:
       METRICS_ROLLUP_RESOLUTION: ${METRICS_ROLLUP_RESOLUTION:-1m}
       METRICS_ROLLUP_MAX_DISK: ${METRICS_ROLLUP_MAX_DISK:-6GB}
       METRICS_WRITER_HTTP_ADDR: ${METRICS_WRITER_HTTP_ADDR:-}
+      # The issuer, for host management (spec L2-M5-B11 D10, D14): never contacted at start. The port is a
+      # literal: changing ISSUER_HTTP_ADDR's port needs the same change here. The secret is the read-only file
+      # bind below, read once at start.
+      ISSUER_URL: http://issuer:8083
+      ISSUER_SHARED_SECRET_FILE: /run/secrets/issuer_shared_secret
     # default for NATS, Centrifugo and web; logstore for the store (spec L1-M8-I12 D6); metricstore
-    # for the metrics history; no depends_on: a store outage never stops the backend (L2-M1-I01 D4).
-    networks: [default, logstore, metricstore]
+    # for the metrics history; no depends_on: a store outage never stops the backend (L2-M1-I01 D4);
+    # issuer for the issuer, with no depends_on either (spec L2-M5-B11 D14).
+    networks: [default, logstore, metricstore, issuer]
     volumes:
       # The MCP token store: the backend's own named volume, writable by nonroot because a new volume
       # takes the image directory's owner (65532) and mode (0700) (spec L1-M7-B21 D11). Never nocopy.
@@ -235,8 +259,8 @@ services:
         source: mcp-tokens
         target: /var/lib/backend/mcp-tokens
       # Dev users (bcrypt hashes) and the host registry: `hostctl add` keeps registry/persistence.json,
-      # first copied from the committed seed deploy/backend/persistence.json (D-90). The one directory
-      # bind (D-88). Long syntax defaults create_host_path to true, which would turn a missing source
+      # first copied from the committed seed deploy/backend/persistence.json (D-90). The backend's one
+      # directory bind (D-88). Long syntax defaults create_host_path to true, which would turn a missing source
       # into a directory (spec MVP-M1-B03 F13).
       - type: bind
         source: ${HOSTCTL_STATE_DIR:-../../.hostctl}/registry
@@ -283,6 +307,13 @@ services:
       - type: bind
         source: ${HOSTCTL_STATE_DIR:-../../.hostctl}/secrets/metricstore_delete_key
         target: /run/secrets/metricstore_delete_key
+        read_only: true
+        bind:
+          create_host_path: false
+      # The backend <-> issuer shared secret (spec L2-M5-B11 D10): one read-only file, never secrets/.
+      - type: bind
+        source: ${HOSTCTL_STATE_DIR:-../../.hostctl}/secrets/issuer_shared_secret
+        target: /run/secrets/issuer_shared_secret
         read_only: true
         bind:
           create_host_path: false
@@ -687,6 +718,88 @@ services:
       metricstore_rollup:
         condition: service_healthy
 
+  issuer:
+    # The issuer (spec L2-M5-B11; L2_SCOPE.md §3.4.4, 🔶19): host management for the backend; see the header.
+    # The backend's image, never pulled or built twice; its ENTRYPOINT is /backend, so the entrypoint is
+    # overridden. No socket, no ports, no depends_on on either side.
+    image: docker-observability-backend
+    pull_policy: never
+    entrypoint: ["/issuer"]
+    user: ${ISSUER_USER:-65532:65532}   # make up passes the owner of shared/ that `hostctl init` prints (D15)
+    read_only: true
+    restart: unless-stopped   # after a crash only its own next start clears the lock it left (D6)
+    stop_grace_period: 50s    # above the 45 s a running host operation may take
+    cpus: 1.0
+    mem_limit: 256m
+    networks: [issuer]
+    environment:
+      NATS_URL: tls://nats:4222
+      NATS_TLS_CA: /etc/nats-tls/ca.crt  # the read-only CA bind below
+      # empty = the Go default, :8083. The backend's ISSUER_URL names the port as a literal: changing it needs both.
+      ISSUER_HTTP_ADDR: ${ISSUER_HTTP_ADDR:-}
+      ISSUER_STATE_DIR: /state
+      ISSUER_OPERATOR_SIGNING_KEY_FILE: /state/issuer/operator-signing.nk
+      ISSUER_SYSTEM_CREDS_FILE: /state/issuer/system.creds
+      ISSUER_AGENT_SIGNING_KEY_FILE: /run/issuer/agent-signer.nk
+      ISSUER_SHARED_SECRET_FILE: /run/secrets/issuer_shared_secret
+      ENROLLMENT_TOKEN_TTL: ${ENROLLMENT_TOKEN_TTL:-}   # empty = the Go default, which equals L2_SCOPE.md §5.1
+      COMPOSE_PROFILES: ${COMPOSE_PROFILES:-}   # the profiles this stack runs: multihost protects host_02 (D3)
+      LOG_LEVEL: ${LOG_LEVEL:?set LOG_LEVEL in .env (cp .env.example .env)}
+    volumes:
+      # Writable, because both hostctl and the issuer change them under the state's one lock (D12): the account JWT,
+      # the hosts' public records, pending hosts, token hashes and the lock; the server include; the host registry.
+      # None of the three ever holds a seed.
+      - type: bind
+        source: ${HOSTCTL_STATE_DIR:-../../.hostctl}/shared
+        target: /state/shared
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${HOSTCTL_STATE_DIR:-../../.hostctl}/nats
+        target: /state/nats
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${HOSTCTL_STATE_DIR:-../../.hostctl}/registry
+        target: /state/registry
+        bind:
+          create_host_path: false
+      # The operator signing key and the issuer's system-account user (`hostctl init`): never operator.nk.
+      - type: bind
+        source: ${HOSTCTL_STATE_DIR:-../../.hostctl}/issuer
+        target: /state/issuer
+        read_only: true
+        bind:
+          create_host_path: false
+      # The agents' scoped signing key: one read-only file, never operator/, which holds operator.nk (D8).
+      - type: bind
+        source: ${HOSTCTL_STATE_DIR:-../../.hostctl}/operator/agent-signer.nk
+        target: /run/issuer/agent-signer.nk
+        read_only: true
+        bind:
+          create_host_path: false
+      # The backend <-> issuer shared secret: one read-only file, never secrets/.
+      - type: bind
+        source: ${HOSTCTL_STATE_DIR:-../../.hostctl}/secrets/issuer_shared_secret
+        target: /run/secrets/issuer_shared_secret
+        read_only: true
+        bind:
+          create_host_path: false
+      # The dev CA (D-88): one file, never ca.key.
+      - type: bind
+        source: ${HOSTCTL_STATE_DIR:-../../.hostctl}/pki/ca.crt
+        target: /etc/nats-tls/ca.crt
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD", "/issuer", "healthcheck"]   # GET /health/live on ISSUER_HTTP_ADDR's port: liveness only (D14)
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+      start_interval: 1s
+
   web:
     # The dashboard (MVP-M4-W12): a production Next.js standalone build on PUBLISH_ADDR (default
     # loopback, 🔶8). BACKEND_ORIGIN is the in-network backend (server-side only, 🔶6);
@@ -799,6 +912,8 @@ networks:
     internal: true   # no egress, and no route from a service outside it (spec L1-M8-I12 D6)
   metricstore:
     internal: true   # no egress, no route from outside; only metricstore, metricstore_rollup, metrics-writer and backend join (spec L2-M1-I01 D8)
+  issuer:
+    internal: true   # no egress, no route from outside; only nats, backend and issuer join (spec L2-M5-B11 D16)
 
 volumes:
   nats-data:

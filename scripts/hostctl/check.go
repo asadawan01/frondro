@@ -69,15 +69,27 @@ func runCheck(args []string, stdout, stderr io.Writer) int {
 	}
 	out := &audit{w: stdout, sub: "check"}
 	out.line("state directory %s", state)
+	uid, gid := identitystate.IssuerUser(state)
+	out.line("issuer user %d:%d", uid, gid) // for make issuer-unlock
 	k := 0
 	report := func(subject, kind, reason string) {
 		k++
 		out.line("%s FAIL %s: %s", subject, kind, reason)
 	}
 
+	spent := map[string]bool{} // files with a revoked key that the next change deletes: no inconsistency (spec L2-M5-B11 D31)
+	leftovers, err := identitystate.ListSpent(state, op)
+	if err != nil {
+		return fail(1, err)
+	}
+	for _, l := range leftovers {
+		spent[l.Rel] = true
+		out.line("host %s retired: %s holds a revoked key; the next make up, or hostctl init, add, remove or rotate, deletes it", l.HostID, l.Rel)
+	}
+
 	current := map[string]string{} // registered host -> its identity's key, when it verifies
 	for _, h := range doc.Hosts {
-		ids, err := identitiesOf(state, op, h.HostID)
+		ids, err := identitystate.LoadForCheck(state, op, h.HostID)
 		switch {
 		case err != nil:
 			report("host "+h.HostID, kindBadIdentity, err.Error())
@@ -119,8 +131,8 @@ func runCheck(args []string, stdout, stderr io.Writer) int {
 	for _, name := range names {
 		hostID, ok := hostFileID(name, ".creds")
 		switch {
-		case !strings.HasPrefix(name, identitystate.AgentPrefix) || (ok && doc.HasHost(hostID)):
-			continue // a service user's .creds, or a registered host's, reported above
+		case !strings.HasPrefix(name, identitystate.AgentPrefix) || (ok && doc.HasHost(hostID)) || spent[identitystate.CredsDir+"/"+name]:
+			continue // a service user's .creds, or a registered host's or a retired one, reported above
 		case !ok:
 			report("identity "+identitystate.CredsDir+"/"+name, kindNoHost, "not named agent-<host_id>.creds for a valid host id: delete it by hand")
 			continue
@@ -135,7 +147,7 @@ func runCheck(args []string, stdout, stderr io.Writer) int {
 	for _, rel := range enrolled {
 		hostID, ok := hostFileID(path.Base(rel), ".jwt")
 		switch {
-		case ok && doc.HasHost(hostID):
+		case ok && doc.HasHost(hostID) || spent[rel]:
 			continue // reported above
 		case !ok:
 			report("identity "+rel, kindNoHost, "not named agent-<host_id>.jwt for a valid host id: delete it by hand")
@@ -151,6 +163,9 @@ func runCheck(args []string, stdout, stderr io.Writer) int {
 	}
 	for _, rel := range records {
 		hostID, ok := hostFileID(path.Base(rel), ".jwt")
+		if spent[rel] {
+			continue // reported above
+		}
 		if !ok {
 			report("record "+rel, kindRotationPending, "not named agent-<host_id>.jwt for a valid host id: delete it by hand")
 			continue
@@ -184,24 +199,6 @@ func runCheck(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
-}
-
-// identitiesOf is hostID's identities for check. A rotation record that does not verify is reported from
-// its own listing, so here it only joins nothing.
-func identitiesOf(state string, op *identitystate.Operator, hostID string) (*identitystate.HostIdentities, error) {
-	creds, err := identitystate.LoadCreds(state, op, hostID)
-	if err != nil {
-		return nil, err
-	}
-	enrolled, err := identitystate.LoadEnrolled(state, op, hostID)
-	if err != nil {
-		return nil, err
-	}
-	rotation, err := identitystate.LoadRotation(state, op, hostID)
-	if err != nil {
-		rotation = nil
-	}
-	return identitystate.Resolve(hostID, creds, enrolled, rotation), nil
 }
 
 // hostFileID is <id> from agent-<id><ext>, when <id> is a valid host id.

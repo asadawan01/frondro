@@ -43,25 +43,32 @@
 //	                                        none under which NATS is reached (spec L2-M5-I08 D9)
 //	<state>/pki/enroll.key            0644  its private key, never replaced: install commands pin it; for the
 //	                                        nonroot backend (D-90), the 0700 directory guards it
-//	<state>/operator/                 0700  hostctl only, never mounted
+//	<state>/operator/                 0700  hostctl only, never mounted as a directory; agent-signer.nk alone
+//	                                        reaches the issuer, as one read-only file (spec L2-M5-B11 D8)
 //	<state>/operator/{operator,sys,app,agent-signer}.nk, {operator,sys}.jwt
 //	                                  0600  the operator, account and agent signing seeds, and the
 //	                                        operator and SYS JWTs
-//	<state>/issuer/                   0700  never operator.nk: made for the issuer to mount (spec L2-M5-I08 §6.1)
+//	<state>/issuer/                   0700  never operator.nk: the issuer mounts it read-only (spec L2-M5-I08 §6.1)
 //	<state>/issuer/operator-signing.nk
 //	                                  0600  the operator signing key's seed, which operator.jwt lists: it can
 //	                                        sign account JWTs; deleted, init makes a new one and the old key
 //	                                        loses trust
 //	<state>/issuer/system.creds       0600  the issuer's system-account user: push an account JWT, read APP's
 //	                                        claims, nothing else
-//	<state>/shared/                   0700  no seed, ever: made for the issuer to mount (spec L2-M5-I07 §6.1)
+//	<state>/shared/                   0700  no seed, ever: the issuer mounts it writable (spec L2-M5-I07 §6.1)
 //	<state>/shared/app.jwt            0600  the stored APP JWT, which holds the revocations
 //	<state>/shared/rotating/agent-<id>.jwt
 //	                                  0600  one per pending rotation: the previous identity's user JWT,
 //	                                        never its seed (spec L1-M3-I09 D2); the directory is 0700
 //	<state>/shared/enrolled/agent-<id>.jwt
 //	                                  0600  the public record of a host that holds its own key: its user
-//	                                        JWT; such a host has no .creds here; the directory is 0700
+//	                                        JWT; such a host has no .creds here, once the next changing hostctl
+//	                                        command has deleted a retired one; the directory is 0700
+//	<state>/shared/bundled/agent-<id>.jwt, .next
+//	                                  0600  the public copy of each creds/agent-<id>.creds: its user JWT,
+//	                                        never its seed; .next is the copy of a .creds about to be written;
+//	                                        the directory is 0700 (spec L2-M5-B11 D1)
+//	<state>/shared/enrollment.json    0600  pending hosts and token hashes, the issuer's alone (spec L2-M5-B11 §6.3)
 //	<state>/shared/.lock, .lock.owner 0600  the lock; .lock.owner exists only while it is held, or after a crash
 //	<state>/creds/                    0700
 //	<state>/creds/<user>.creds        0644  backend, provisioner (permissions.json users)
@@ -82,8 +89,8 @@
 //	                                  0644  the web <-> sre-agent gRPC shared secret, minted once by init:
 //	                                        bound into sre-agent and web only (spec L2-M3-S08 D3)
 //	<state>/secrets/issuer_shared_secret
-//	                                  0644  the backend <-> issuer shared secret, minted once by init
-//	                                        (spec L2-M5-I08 §6.1)
+//	                                  0644  the backend <-> issuer shared secret, minted once by init: bound
+//	                                        into backend and issuer only (spec L2-M5-I08 §6.1)
 //	<state>/registry/                0755  no secret, ever (tracker S7)
 //	<state>/registry/persistence.json 0644  the host registry the backend reads
 //	<state>/bundles/                  0700  one directory per bundled host (tracker S4; spec L1-M3-I10)
@@ -93,8 +100,11 @@
 //	<state>/upgrade/<version>/        0700  docker-compose.yml, README-upgrade.md (0644 each); agent-image.tar
 //	                                        from make agent-upgrade-pack; no secret
 //
-// init, add, remove, rotate and rollback change the identity state under one lock, so they wait for each
-// other, for at most 30 s. The first init, add, remove or rotate on a state that an earlier release wrote, or
+// On Linux run as root, init and add give shared/, issuer/, nats/, registry/ and operator/agent-signer.nk to the user
+// the issuer runs as, which init prints (spec L2-M5-B11 D15).
+//
+// init, add, remove, rotate and rollback change the identity state under one lock, which the issuer service takes
+// too, so they wait for each other, for at most 30 s; make issuer-unlock clears what a stopped issuer left of it. The first init, add, remove or rotate on a state that an earlier release wrote, or
 // that rollback prepared, moves app.jwt and the rotation records from operator/ to shared/, unchanged.
 // check and bundle take no lock, read either layout and never write the identity state; pki, pack and bundle
 // write only outside it.

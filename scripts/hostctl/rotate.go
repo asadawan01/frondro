@@ -161,7 +161,7 @@ func finishRotation(s *identitystate.Session, state string, hs *hostState, targe
 			return err
 		}
 	} else if left != nil {
-		if err := s.Delete(left.Rel); err != nil {
+		if err := s.DeleteCreds(hostID); err != nil {
 			return err
 		}
 		out.line("host %s identity %s deleted (%s)", hostID, left.Pub, left.Rel)

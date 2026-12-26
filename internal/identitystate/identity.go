@@ -2,6 +2,7 @@ package identitystate
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io/fs"
 	"time"
@@ -24,6 +25,9 @@ func newHostIdentity(uc *jwt.UserClaims, token, rel string) *HostIdentity {
 	return &HostIdentity{Pub: uc.Subject, Rel: rel, iat: uc.IssuedAt, claims: uc, token: token}
 }
 
+// IssuedAt is when the identity's user JWT was issued.
+func (id *HostIdentity) IssuedAt() time.Time { return time.Unix(id.iat, 0).UTC() }
+
 // Revoked says whether APP, as loaded, revokes id.
 func (o *Operator) Revoked(id *HostIdentity) bool { return o.app.IsClaimRevoked(id.claims) }
 
@@ -35,15 +39,24 @@ func LoadCreds(state string, o *Operator, hostID string) (*HostIdentity, error) 
 	if err != nil || !ok {
 		return nil, err
 	}
-	uc, err := verifyAgentCreds(file, o, hostID)
+	id, err := credsIdentity(file, o, hostID)
 	if err != nil {
 		return nil, refuseCreds(Path(state, rel), rel, err)
 	}
-	token, err := jwt.ParseDecoratedJWT(file)
+	return id, nil
+}
+
+// credsIdentity is the identity in the bytes of hostID's .creds.
+func credsIdentity(creds []byte, o *Operator, hostID string) (*HostIdentity, error) {
+	uc, err := verifyAgentCreds(creds, o, hostID)
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", rel, err)
+		return nil, err
 	}
-	return newHostIdentity(uc, token, rel), nil
+	token, err := jwt.ParseDecoratedJWT(creds)
+	if err != nil {
+		return nil, errors.New("not a .creds file")
+	}
+	return newHostIdentity(uc, token, CredsRel(hostID)), nil
 }
 
 // LoadRotation reads the host's rotation record, in either layout: absent is (nil, nil); otherwise it must
@@ -66,18 +79,6 @@ func verifyRecord(o *Operator, hostID, token, rel string) (*HostIdentity, error)
 		return nil, fmt.Errorf("%s: %w", rel, err)
 	}
 	return newHostIdentity(uc, token, rel), nil
-}
-
-// SaveCreds verifies and writes a freshly minted .creds of hostID and returns its public key.
-func (s *Session) SaveCreds(o *Operator, hostID string, creds []byte) (pub string, err error) {
-	uc, err := verifyAgentCreds(creds, o, hostID)
-	if err != nil {
-		return "", fmt.Errorf("the new identity of %s: %w", hostID, err)
-	}
-	if err := s.EnsureDir(CredsDir, DirMode); err != nil {
-		return "", err
-	}
-	return uc.Subject, s.Write(CredsRel(hostID), creds, PublicMode)
 }
 
 // SaveRotation records id as hostID's previous identity: its JWT, never its seed.
@@ -117,7 +118,7 @@ func revokeIdentities(o *Operator, ids ...*HostIdentity) ([]*HostIdentity, error
 	}
 	for _, id := range todo {
 		if !o.Revoked(id) {
-			return nil, fmt.Errorf("the re-encoded APP does not revoke identity %s", id.Pub)
+			return nil, fmt.Errorf("the re-encoded APP does not revoke the identity in %s", id.Rel)
 		}
 	}
 	return todo, nil

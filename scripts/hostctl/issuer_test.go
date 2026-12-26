@@ -126,6 +126,7 @@ func TestInitUpgradesExistingState(t *testing.T) {
 		}
 		want[p] = got[p]
 	}
+	wantBundled(t, state, want, "host_01", "host_02")
 	if !maps.Equal(got, want) {
 		t.Errorf("paths %q; want %q, every other file with its old bytes", slices.Sorted(maps.Keys(got)), slices.Sorted(maps.Keys(want)))
 	}

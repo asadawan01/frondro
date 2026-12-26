@@ -66,11 +66,14 @@ func rollBack(s *identitystate.Session, state string, out *audit) error {
 	if err != nil {
 		return err
 	}
+	out.line("state directory %s", state)
+	if _, err := s.ConvergeHosts(op, out.line); err != nil {
+		return err
+	}
 	enrolled, err := identitystate.EnrolledRecords(state)
 	if err != nil {
 		return err
 	}
-	out.line("state directory %s", state)
 	if err := s.Rollback(op, out.line); err != nil {
 		return err
 	}

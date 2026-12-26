@@ -217,6 +217,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stderr 
 	if cfg.MCPEnabled {
 		log.Info("mcp endpoint enabled")
 	}
+	log.Info("host management", slog.Bool("configured", cfg.IssuerURL != "")) // never contacted at start (spec L2-M5-B11 D14)
 	realtimeTokens, err := realtime.New(realtime.Config{Secret: []byte(cfg.CentrifugoTokenSecret)})
 	if err != nil {
 		log.Error("realtime token minter setup failed", slog.Any("error", err))

@@ -355,8 +355,9 @@ var envExamplePinned = []string{"PUBLISH_ADDR", "NATS_PUBLISH_ADDR", "DASHBOARD_
 	"METRICSTORE_RAW_RETENTION", "METRICSTORE_ROLLUP_RETENTION", "METRICSTORE_MEMORY_PERCENT", "METRICSTORE_MEMORY_LIMIT",
 	"METRICSTORE_MIN_FREE_DISK_BYTES", "METRICSTORE_USERNAME", "METRICSTORE_QUERY_TIMEOUT", "METRICS_ROLLUP_RESOLUTION",
 	"METRICS_ROLLUP_MAX_DISK", "OBS_METRICS_MAX_AGE", "SRE_AGENT_CPUS", "SRE_AGENT_MEMORY_LIMIT", // L2-M3-I02 D19
-	"SRE_AGENT_ADDR", // L2-M3-W04 D20: commented in .env.example, so the render is off whatever the shell says
-	"STACK_VERSION"}  // L2-M4-I05: commented in .env.example, so the render stamps dev whatever the shell says
+	"SRE_AGENT_ADDR",                                          // L2-M3-W04 D20: commented in .env.example, so the render is off whatever the shell says
+	"STACK_VERSION",                                           // L2-M4-I05: commented in .env.example, so the render stamps dev whatever the shell says
+	"ENROLLMENT_TOKEN_TTL", "ISSUER_HTTP_ADDR", "ISSUER_USER"} // L2-M5-B11 §6.8
 
 // composeModel renders the compose file with every profile enabled and each credential
 // forced to a sentinel through the process env, which beats --env-file (spec §7 gotcha 2).
@@ -1223,6 +1224,282 @@ func TestSreAgentServiceViolationsFires(t *testing.T) {
 	}
 }
 
+// issuerMount is one of the issuer's seven binds (spec L2-M5-B11 §6.1): the path below the state directory, where it
+// lands, and whether it is writable.
+type issuerMount struct {
+	rel, target string
+	writable    bool
+}
+
+var issuerMounts = []issuerMount{
+	{"shared", "/state/shared", true}, {"nats", "/state/nats", true}, {"registry", "/state/registry", true}, {"issuer", "/state/issuer", false},
+	{"operator/agent-signer.nk", "/run/issuer/agent-signer.nk", false},
+	{"secrets/issuer_shared_secret", "/run/secrets/issuer_shared_secret", false}, {"pki/ca.crt", "/etc/nats-tls/ca.crt", false},
+}
+
+// issuerFiles are the issuer's keys that name a mounted file, and issuerEnv is its closed environment.
+var (
+	issuerFiles = map[string]string{"NATS_TLS_CA": "/etc/nats-tls/ca.crt", //nolint:gosec // G101: paths, not credentials
+		"ISSUER_OPERATOR_SIGNING_KEY_FILE": "/state/issuer/operator-signing.nk",
+		"ISSUER_SYSTEM_CREDS_FILE":         "/state/issuer/system.creds", "ISSUER_AGENT_SIGNING_KEY_FILE": "/run/issuer/agent-signer.nk",
+		"ISSUER_SHARED_SECRET_FILE": "/run/secrets/issuer_shared_secret", "ISSUER_STATE_DIR": "/state"}
+	issuerEnv = append(slices.Sorted(maps.Keys(issuerFiles)), "COMPOSE_PROFILES", "ENROLLMENT_TOKEN_TTL", "ISSUER_HTTP_ADDR", "LOG_LEVEL", "NATS_URL")
+)
+
+// issuerServiceViolations is the issuer's compose contract (spec L2-M5-B11 §6.9; the milestone's rule: operator.nk
+// and ca.key enter no container). The issuer runs the backend's image as /issuer, never pulled, as a numeric user that is
+// not root, with a read-only root and CPU and memory bounds; it alone has a restart policy (D6). It joins only the
+// network issuer, which is internal and which only nats, the backend and the issuer join; it publishes no port and
+// nothing depends on it, nor it on anything (D14). It binds issuerMounts and nothing else, and its environment is closed.
+// Its shared secret reaches the backend besides itself and nobody else. The state's reach over all services is
+// stateMountViolations'. Sorted, each finding prefixed "<service> ".
+func issuerServiceViolations(services map[string]composeService, networks map[string]composeNetwork) []string {
+	const name, secret = "issuer", "/secrets/issuer_shared_secret"
+	s, ok := services[name]
+	if !ok {
+		return []string{name + " is absent from the render"}
+	}
+	var found []string
+	add := func(svc, format string, args ...any) { found = append(found, svc+" "+fmt.Sprintf(format, args...)) }
+	env := func(svc composeService, key string) string {
+		if v := svc.Environment[key]; v != nil {
+			return *v
+		}
+		return ""
+	}
+	if backend := services["backend"].Image; s.Image == "" || s.Image != backend || s.PullPolicy != "never" {
+		add(name, "image %q with pull_policy %q, want the backend's %q, never pulled", s.Image, s.PullPolicy, backend)
+	}
+	if !slices.Equal(s.Entrypoint, []string{"/issuer"}) || len(s.Command) != 0 {
+		add(name, "entrypoint %q and command %q, want [/issuer] alone", s.Entrypoint, s.Command)
+	}
+	if len(s.Profiles) != 0 {
+		add(name, "profiles %q, want none: it runs in every stack", s.Profiles)
+	}
+	if !regexp.MustCompile(`^[1-9][0-9]*:[1-9][0-9]*$`).MatchString(s.User) {
+		add(name, "user %q, want ISSUER_USER's <uid>:<gid>, never root (D15)", s.User)
+	}
+	if !s.ReadOnly {
+		add(name, "read_only is false; the root filesystem is read-only")
+	}
+	if s.Cpus <= 0 {
+		add(name, "cpus %v, want above 0 (invariant 5)", s.Cpus)
+	}
+	if n, err := strconv.ParseInt(s.MemLimit, 10, 64); err != nil || n <= 0 {
+		add(name, "mem_limit %q, want a byte count above 0 (invariant 5)", s.MemLimit)
+	}
+	if len(s.Healthcheck.Test) == 0 || s.Healthcheck.Test[0] != "CMD" {
+		add(name, "healthcheck test %q is not exec form; the image has no shell", s.Healthcheck.Test)
+	}
+	if len(s.Ports)+len(s.Expose) != 0 {
+		add(name, "publishes or exposes %d port(s), want none", len(s.Ports)+len(s.Expose))
+	}
+	if len(s.DependsOn) != 0 {
+		add(name, "depends_on %q, want nothing (D14)", slices.Sorted(maps.Keys(s.DependsOn)))
+	}
+	if nets := slices.Sorted(maps.Keys(s.Networks)); !slices.Equal(nets, []string{name}) {
+		add(name, "networks %q, want exactly [issuer]", nets)
+	}
+	if !networks[name].Internal {
+		add(name, "network is not internal: true")
+	}
+
+	for _, key := range slices.Sorted(maps.Keys(s.Environment)) {
+		if !slices.Contains(issuerEnv, key) {
+			add(name, "environment key %s: outside the closed set %q", key, issuerEnv)
+		}
+	}
+	for _, key := range slices.Sorted(maps.Keys(issuerFiles)) {
+		if got := env(s, key); got != issuerFiles[key] {
+			add(name, "%s %q, want %s, where its bind lands", key, got, issuerFiles[key])
+		}
+	}
+	if got := env(s, "NATS_URL"); got != "tls://nats:4222" {
+		add(name, "NATS_URL %q, want exactly tls://nats:4222", got)
+	}
+
+	base := ""
+	for _, v := range s.Volumes {
+		if v.Target == issuerMounts[0].target {
+			base = strings.TrimSuffix(normPath(v.Source), "/"+issuerMounts[0].rel)
+		}
+	}
+	landed := map[string]int{}
+	for _, v := range s.Volumes {
+		src := normPath(v.Source)
+		if parts := strings.Split(src, "/"); strings.HasSuffix(src, ".creds") || slices.Contains(parts, "creds") || parts[len(parts)-1] == "operator" ||
+			strings.HasSuffix(src, "operator.nk") || strings.HasSuffix(src, "ca.key") {
+			add(name, "mounts the secret %s at %s, which no container may hold", v.Source, v.Target)
+			continue
+		}
+		i := slices.IndexFunc(issuerMounts, func(m issuerMount) bool {
+			return v.Type == "bind" && src == base+"/"+m.rel && v.Target == m.target && v.ReadOnly != m.writable
+		})
+		if i < 0 {
+			add(name, "mounts %s at %s, type %q, read_only %v: not one of its seven binds", v.Source, v.Target, v.Type, v.ReadOnly)
+			continue
+		}
+		landed[issuerMounts[i].rel]++
+	}
+	for _, m := range issuerMounts {
+		if landed[m.rel] != 1 {
+			add(name, "binds <state>/%s at %s %d times as it should be, want once", m.rel, m.target, landed[m.rel])
+		}
+	}
+
+	backend := services["backend"]
+	if u := env(backend, "ISSUER_URL"); u != "http://issuer:8083" {
+		add("backend", "ISSUER_URL %q, want http://issuer:8083", u)
+	}
+	for _, other := range slices.Sorted(maps.Keys(services)) {
+		svc := services[other]
+		_, joins := svc.Networks[name]
+		if want := other == "nats" || other == "backend" || other == name; joins != want {
+			add(other, "joins the issuer network: %v; exactly nats, backend and issuer do (D16)", joins)
+		}
+		if want := map[bool]string{true: "unless-stopped"}[other == name]; svc.Restart != want {
+			add(other, "restart %q, want %q: the issuer alone has a restart policy (D6)", svc.Restart, want)
+		}
+		if _, waits := svc.DependsOn[name]; waits {
+			add(other, "depends_on issuer; its absence must never stop another service (D14)")
+		}
+		target := ""
+		for _, v := range svc.Volumes {
+			if strings.HasSuffix(normPath(v.Source), secret) {
+				target = v.Target
+			}
+		}
+		if other != name && other != "backend" && target != "" {
+			add(other, "binds the issuer's shared secret, which only the backend and the issuer hold")
+		}
+		if other == "backend" && (target == "" || env(svc, "ISSUER_SHARED_SECRET_FILE") != target) {
+			add(other, "ISSUER_SHARED_SECRET_FILE %q is not the target %q of its own bind of the secret", env(svc, "ISSUER_SHARED_SECRET_FILE"), target)
+		}
+	}
+	slices.Sort(found)
+	return found
+}
+
+// validIssuer is the issuer as the contract wants it, over the state directory base.
+func validIssuer(base string) composeService {
+	no, value := false, func(v string) *string { return &v }
+	s := composeService{Image: "backend-image", PullPolicy: "never", Entrypoint: []string{"/issuer"}, User: "65532:65532", ReadOnly: true,
+		Restart: "unless-stopped", Cpus: 1, MemLimit: "268435456", Networks: map[string]json.RawMessage{"issuer": nil},
+		Environment: map[string]*string{"NATS_URL": value("tls://nats:4222"), "COMPOSE_PROFILES": value(""), "LOG_LEVEL": value("info")}}
+	s.Healthcheck.Test = []string{"CMD", "/issuer", "healthcheck"}
+	for key, file := range issuerFiles {
+		s.Environment[key] = value(file)
+	}
+	for _, m := range issuerMounts {
+		s.Volumes = append(s.Volumes, composeVolume{Type: "bind", Source: base + "/" + m.rel, Target: m.target, ReadOnly: !m.writable,
+			Bind: &composeBind{CreateHostPath: &no}})
+	}
+	return s
+}
+
+// T10 (spec L2-M5-B11 AC1, AC2) is the one control for issuerServiceViolations and for the issuer's exceptions in
+// stateMountViolations: a synthetic stack passes both, then each group of plants is found as exactly its findings.
+// No Docker is needed.
+func TestIssuerServiceViolationsFires(t *testing.T) {
+	const base = "/state-dir"
+	no, value := false, func(v string) *string { return &v }
+	bind := func(rel, target string) composeVolume {
+		return composeVolume{Type: "bind", Source: base + "/" + rel, Target: target, ReadOnly: true, Bind: &composeBind{CreateHostPath: &no}}
+	}
+	nets := func(names ...string) map[string]json.RawMessage {
+		m := map[string]json.RawMessage{}
+		for _, n := range names {
+			m[n] = nil
+		}
+		return m
+	}
+	stack := func() (map[string]composeService, map[string]composeNetwork) {
+		return map[string]composeService{
+			"issuer": validIssuer(base),
+			"nats": {Networks: nets("default", "issuer"), Volumes: []composeVolume{bind("pki/server.crt", "/c"), bind("pki/server.key", "/k"),
+				bind("nats/operator.conf", "/o")}},
+			"backend": {Image: "backend-image", Networks: nets("default", "issuer"), Environment: map[string]*string{
+				"ISSUER_URL": value("http://issuer:8083"), "ISSUER_SHARED_SECRET_FILE": value("/s")},
+				Volumes: []composeVolume{bind("secrets/issuer_shared_secret", "/s")}},
+			"web": {Networks: nets("default")},
+		}, map[string]composeNetwork{"issuer": {Internal: true}}
+	}
+	check := func(services map[string]composeService, networks map[string]composeNetwork) []string {
+		return slices.Concat(issuerServiceViolations(services, networks), stateMountViolations(services, base))
+	}
+	if found := check(stack()); len(found) != 0 {
+		t.Fatalf("the valid synthetic stack has findings %q", found)
+	}
+	type services = map[string]composeService
+	edit := func(s services, name string, f func(*composeService)) {
+		svc := s[name]
+		f(&svc)
+		s[name] = svc
+	}
+	mount := func(c *composeService, target string) *composeVolume {
+		return &c.Volumes[slices.IndexFunc(c.Volumes, func(v composeVolume) bool { return v.Target == target })]
+	}
+	for _, r := range []struct {
+		name   string
+		want   [][2]string // each finding: its service prefix and a fragment
+		mutate func(s services, n map[string]composeNetwork)
+	}{
+		{"mounts", [][2]string{
+			{"issuer", "mounts the secret /state-dir/operator at"}, {"issuer", `binds "<state>/operator" from`},
+			{"issuer", "mounts the secret /state-dir/pki/ca.key at"}, {"issuer", `binds "<state>/pki/ca.key" from`},
+			{"issuer", "mounts the secret /state-dir/creds/agent-host_03.creds at"}, {"issuer", `binds "<state>/creds/agent-host_03.creds" from`},
+			{"issuer", "mounts /state-dir/issuer at /state/issuer"}, {"issuer", "binds <state>/issuer at /state/issuer 0 times"},
+			{"issuer", "mounts <state>/issuer as"},
+			{"issuer", "mounts /state-dir/shared at /state/shared"}, {"issuer", "binds <state>/shared at /state/shared 0 times"},
+			{"issuer", "mounts <state>/shared as"},
+			{"issuer", "mounts /state-dir/operator/agent-signer.nk at /elsewhere"}, {"issuer", "binds <state>/operator/agent-signer.nk at /run/issuer/agent-signer.nk 0 times"},
+		}, func(s services, _ map[string]composeNetwork) {
+			edit(s, "issuer", func(c *composeService) {
+				mount(c, "/state/issuer").ReadOnly, mount(c, "/state/shared").ReadOnly = false, true
+				mount(c, "/run/issuer/agent-signer.nk").Target = "/elsewhere"
+				c.Volumes = append(c.Volumes, bind("operator", "/x"), bind("pki/ca.key", "/y"), bind("creds/agent-host_03.creds", "/z"))
+			})
+		}},
+		{"exposure", [][2]string{
+			{"issuer", "publishes or exposes 1 port(s)"}, {"issuer", `networks ["default" "issuer"]`}, {"issuer", "network is not internal"},
+			{"web", "joins the issuer network: true"}, {"web", "binds the issuer's shared secret"}, {"web", `binds "<state>/secrets/issuer_shared_secret" from`},
+		}, func(s services, n map[string]composeNetwork) {
+			edit(s, "issuer", func(c *composeService) {
+				c.Ports, c.Networks = []composePort{{HostIP: "127.0.0.1", Target: 8083, Published: "8083"}}, nets("default", "issuer")
+			})
+			edit(s, "web", func(c *composeService) {
+				c.Networks, c.Volumes = nets("default", "issuer"), []composeVolume{bind("secrets/issuer_shared_secret", "/s")}
+			})
+			n["issuer"] = composeNetwork{}
+		}},
+		{"runtime", [][2]string{
+			{"issuer", "read_only is false"}, {"issuer", `restart ""`}, {"issuer", "environment key NATS_CREDS_FILE: outside the closed set"},
+			{"backend", `restart "always"`}, {"backend", "depends_on issuer"},
+		}, func(s services, _ map[string]composeNetwork) {
+			edit(s, "issuer", func(c *composeService) {
+				c.ReadOnly, c.Restart, c.Environment["NATS_CREDS_FILE"] = false, "", value("/x")
+			})
+			edit(s, "backend", func(c *composeService) {
+				c.Restart, c.DependsOn = "always", map[string]composeDependency{"issuer": {Condition: "service_healthy"}}
+			})
+		}},
+	} {
+		t.Run(r.name, func(t *testing.T) {
+			s, n := stack()
+			r.mutate(s, n)
+			found := check(s, n)
+			for _, w := range r.want {
+				if !slices.ContainsFunc(found, func(f string) bool { return strings.HasPrefix(f, w[0]+" ") && strings.Contains(f, w[1]) }) {
+					t.Errorf("findings %q lack one naming %s with %q", found, w[0], w[1])
+				}
+			}
+			if len(found) != len(r.want) {
+				t.Errorf("%d findings %q, want exactly %d", len(found), found, len(r.want))
+			}
+		})
+	}
+}
+
 func TestComposeStackContract(t *testing.T) {
 	services, networks := composeRender(t)
 
@@ -1314,22 +1591,27 @@ func TestComposeStackContract(t *testing.T) {
 	// .creds and still run green live, so only a render can catch it.
 	t.Run("state_dir_mounts", func(t *testing.T) {
 		state := t.TempDir()
-		services := composeModel(t, "HOSTCTL_STATE_DIR="+state)
-		for _, finding := range stateMountViolations(services, state) {
+		services, networks := composeRender(t, "HOSTCTL_STATE_DIR="+state, "COMPOSE_PROFILES=multihost,sre", "ISSUER_USER=1234:5678")
+		for _, finding := range slices.Concat(stateMountViolations(services, state), issuerServiceViolations(services, networks)) {
 			t.Error(finding)
+		}
+		// L2-M5-B11 D3, D15: the profiles compose runs and the user make up passes reach the issuer.
+		if p := services["issuer"].Environment["COMPOSE_PROFILES"]; p == nil || *p != "multihost,sre" || services["issuer"].User != "1234:5678" {
+			t.Errorf("the issuer renders COMPOSE_PROFILES %v and user %q, want the environment's multihost,sre and 1234:5678", p, services["issuer"].User)
 		}
 		for name, want := range map[string][]string{
 			"nats":     {"nats/operator.conf", "pki/server.crt", "pki/server.key"},
 			"agent":    {"creds/agent-host_01.creds", "pki/ca.crt"},
 			"agent_02": {"creds/agent-host_02.creds", "pki/ca.crt"}, // L1-M1-I07 T3
-			"backend": {"creds/backend.creds", "pki/ca.crt", "registry", "secrets/logstore_delete_key", "secrets/logstore_password",
-				"secrets/metricstore_delete_key", "secrets/metricstore_password"}, // L1-M9-B26, B28; L2-M2-B05 E5
-			"archiver":           {"creds/archiver.creds", "pki/ca.crt", "secrets/logstore_password"},                                            // L1-M8-I12 §6.5
-			"logstore":           {"secrets/logstore_delete_key", "secrets/logstore_password"},                                                   // L1-M9-B28 D4
-			"metricstore":        {"secrets/metricstore_delete_key", "secrets/metricstore_password"},                                             // L2-M1-I01 D9
-			"metricstore_rollup": {"secrets/metricstore_delete_key", "secrets/metricstore_password"},                                             // L2-M1-I01 D9
-			"metrics-writer":     {"creds/metrics-writer.creds", "pki/ca.crt", "secrets/metricstore_delete_key", "secrets/metricstore_password"}, // D9
-			"web":                {"secrets/sre_agent_shared_secret"},                                                                            // L2-M3-W04 D6
+			"backend": {"creds/backend.creds", "pki/ca.crt", "registry", "secrets/issuer_shared_secret", "secrets/logstore_delete_key",
+				"secrets/logstore_password", "secrets/metricstore_delete_key", "secrets/metricstore_password"}, // L1-M9-B26, B28; L2-M2-B05 E5; L2-M5-B11
+			"archiver":           {"creds/archiver.creds", "pki/ca.crt", "secrets/logstore_password"},                                                // L1-M8-I12 §6.5
+			"logstore":           {"secrets/logstore_delete_key", "secrets/logstore_password"},                                                       // L1-M9-B28 D4
+			"metricstore":        {"secrets/metricstore_delete_key", "secrets/metricstore_password"},                                                 // L2-M1-I01 D9
+			"metricstore_rollup": {"secrets/metricstore_delete_key", "secrets/metricstore_password"},                                                 // L2-M1-I01 D9
+			"metrics-writer":     {"creds/metrics-writer.creds", "pki/ca.crt", "secrets/metricstore_delete_key", "secrets/metricstore_password"},     // D9
+			"web":                {"secrets/sre_agent_shared_secret"},                                                                                // L2-M3-W04 D6
+			"issuer":             {"issuer", "nats", "operator/agent-signer.nk", "pki/ca.crt", "registry", "secrets/issuer_shared_secret", "shared"}, // L2-M5-B11 §6.1
 		} {
 			if got := stateBinds(services[name], state); !slices.Equal(got, want) {
 				t.Errorf("%s binds %q from the state directory, want exactly %q", name, got, want)
@@ -1404,8 +1686,12 @@ func stateBinds(svc composeService, base string) []string {
 // registry/ directory to the backend, the store password to logstore, archiver (L1-M8-I12 D4) and
 // backend (L1-M9-B26), and the store's delete key to logstore and backend only (L1-M9-B28 D4); the
 // metric stores' password and delete key to metricstore, metricstore_rollup, metrics-writer and
-// backend only, and metrics-writer.creds to metrics-writer only (L2-M1-I01 D9);
-// provisioner.creds, operator/, ca.key and every other directory reach none.
+// backend only, and metrics-writer.creds to metrics-writer only (L2-M1-I01 D9); the issuer's shared
+// secret to backend and issuer only. The service issuer alone has two exceptions (L2-M5-B11 D12): shared/,
+// nats/ and registry/ are its directories and writable, since it changes them, while issuer/ and its single
+// files, operator/agent-signer.nk among them, stay read-only; and its NATS credential is issuer/system.creds,
+// so it may bind no creds/ path. provisioner.creds, operator/, operator.nk, ca.key and every other directory
+// reach none.
 func stateMountViolations(services map[string]composeService, base string) []string {
 	base = normPath(base)
 	var found []string
@@ -1431,7 +1717,12 @@ func stateMountViolations(services map[string]composeService, base string) []str
 				name == "backend", // L2-M1-I01 D9
 			// The gRPC shared secret: its readers are named where it is minted; web's bind is L2-M3-W04's (L2-M3-S08 D3).
 			"secrets/sre_agent_shared_secret": name == "sre-agent" || name == "web",
+			"secrets/issuer_shared_secret":    name == "issuer" || name == "backend", // L2-M5-B11 §6.1
+			"operator/agent-signer.nk":        name == "issuer", "issuer": name == "issuer",
+			"shared": name == "issuer", "nats": name == "issuer",
 		}
+		allowed["registry"] = allowed["registry"] || name == "issuer"
+		writable := map[string]bool{"shared": name == "issuer", "nats": name == "issuer", "registry": name == "issuer"}
 		if host := env("HOST_ID"); host != "" {
 			allowed["creds/agent-"+host+".creds"] = true
 		}
@@ -1447,9 +1738,13 @@ func stateMountViolations(services map[string]composeService, base string) []str
 				found = append(found, fmt.Sprintf("%s binds %q from the state directory, which only its owner may take (D-88; X04 AC6)", name, "<state>/"+rel))
 				continue
 			}
-			if noCreate := v.Bind != nil && v.Bind.CreateHostPath != nil && !*v.Bind.CreateHostPath; v.Type != "bind" || !v.ReadOnly || !noCreate {
-				found = append(found, fmt.Sprintf("%s mounts <state>/%s as type %q, read_only %v, create_host_path false %v; want a read-only bind that never creates its source (X03 D10)",
-					name, rel, v.Type, v.ReadOnly, noCreate))
+			if noCreate := v.Bind != nil && v.Bind.CreateHostPath != nil && !*v.Bind.CreateHostPath; v.Type != "bind" || v.ReadOnly == writable[rel] || !noCreate {
+				want := "read-only"
+				if writable[rel] {
+					want = "writable"
+				}
+				found = append(found, fmt.Sprintf("%s mounts <state>/%s as type %q, read_only %v, create_host_path false %v; want a %s bind that never creates its source (X03 D10)",
+					name, rel, v.Type, v.ReadOnly, noCreate, want))
 			}
 			targets[rel] = v.Target
 			if strings.HasPrefix(rel, "creds/") {
@@ -1459,7 +1754,11 @@ func stateMountViolations(services map[string]composeService, base string) []str
 		if client && (targets["pki/ca.crt"] == "" || env("NATS_TLS_CA") != targets["pki/ca.crt"]) {
 			found = append(found, fmt.Sprintf("%s has a NATS_URL, but its NATS_TLS_CA is not the target of its <state>/pki/ca.crt bind", name))
 		}
-		if client && (len(credsTargets) != 1 || env("NATS_CREDS_FILE") != credsTargets[0]) {
+		if name == "issuer" { // D12: its own system-account user, in the directory it mounts; never a creds/ file
+			if file := env("ISSUER_SYSTEM_CREDS_FILE"); targets["issuer"] == "" || file != targets["issuer"]+"/system.creds" {
+				found = append(found, fmt.Sprintf("issuer ISSUER_SYSTEM_CREDS_FILE %q is not system.creds in its <state>/issuer bind", file))
+			}
+		} else if client && (len(credsTargets) != 1 || env("NATS_CREDS_FILE") != credsTargets[0]) {
 			found = append(found, fmt.Sprintf("%s has a NATS_URL and %d <state>/creds/*.creds binds; want exactly one, its own, at NATS_CREDS_FILE %q",
 				name, len(credsTargets), env("NATS_CREDS_FILE")))
 		}
@@ -1501,6 +1800,7 @@ func TestStateMountViolationsFires(t *testing.T) {
 			"backend": {Environment: env("NATS_URL", "tls://nats:4222", "NATS_TLS_CA", "/ca", "NATS_CREDS_FILE", "/b.creds",
 				"BACKEND_PERSISTENCE_FILE", "/r/persistence.json"),
 				Volumes: []composeVolume{bind("pki/ca.crt", "/ca"), bind("creds/backend.creds", "/b.creds"), bind("registry", "/r")}},
+			"issuer": validIssuer(base),
 		}
 	}
 	if found := stateMountViolations(stack(), base); len(found) != 0 {

@@ -43,21 +43,27 @@ func needOperator(state string) error {
 }
 
 // openOperator loads and verifies the state under the lock, then finishes the move of files an older
-// release kept in operator/, reporting each on out. A state that does not verify is refused unmoved.
-func openOperator(s *identitystate.Session, state string, out *audit) (op *identitystate.Operator, present bool, err error) {
+// release kept in operator/ and brings the hosts' public copies in step with creds/, reporting each change on
+// out. A state that does not verify is refused unmoved. cleaned names the hosts of which something that no
+// longer counts was deleted (spec L2-M5-B11 §6.4).
+func openOperator(s *identitystate.Session, state string, out *audit) (op *identitystate.Operator, cleaned []string, present bool, err error) {
 	op, present, err = identitystate.Load(state)
 	if err != nil || !present {
-		return nil, present, err
+		return nil, nil, present, err
 	}
 	if err := s.FinishMove(out.line); err != nil {
-		return nil, true, err
+		return nil, nil, true, err
 	}
 	if op.AppFile() != identitystate.AppRel { // read again from where it is now
 		if op, present, err = identitystate.Load(state); err == nil && !present {
 			err = errors.New("the operator state disappeared while it was locked")
 		}
+		if err != nil {
+			return nil, nil, true, err
+		}
 	}
-	return op, true, err
+	cleaned, err = s.ConvergeHosts(op, out.line)
+	return op, cleaned, true, err
 }
 
 // loadOperator is the loader of check and bundle, which never lock, move or write the identity state.
