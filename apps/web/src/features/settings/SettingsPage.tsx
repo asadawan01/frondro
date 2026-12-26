@@ -283,7 +283,7 @@ export function SettingsPage({ defaultBufferMax }: { defaultBufferMax: number })
             <div className="group">
               <div className="group__row">
                 <span className="group__label">Version</span>
-                <span className="group__value">0.1.0 (prototype)</span>
+                <span className="group__value">{me?.centralVersion ?? "—"}</span>
               </div>
               <div className="group__row">
                 <span className="group__label">Envelope version</span>
