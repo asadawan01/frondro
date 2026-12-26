@@ -79,11 +79,17 @@ https://github.com/user-attachments/assets/abca22e1-6bd9-4458-8656-d31fe9ba14b5
 - **Single sign-on.** Users sign in with a username and password.
 - **Container control.** frondro never starts, stops or restarts a container.
 - **Terminal access.** There is no shell into a container.
+- **Any server type.** The pasted install command works on x86-64 Linux servers only.
+- **Graded rights and an audit record.** There is one admin role for hosts and MCP tokens. A host change leaves a log
+  line with the user's name, and nothing more.
+- **Agents that update themselves.** An upgrade is a command that you paste on the host.
 - **Metrics history everywhere.** Containers beyond the number an agent samples, hosts with metrics off and old agents
   show "Not recorded".
 - **The ChatGPT plan for more than one person.** It is refused while more than one frondro user exists.
 - **Per-user conversations.** The SRE assistant reads what any signed-in user can, and every user sees every
   conversation.
+
+[`docs/security.md`](docs/security.md#not-enforced) has the full list, with the limits of host management.
 
 <details>
 <summary><b>The known limits frondro's first release shipped with, and where each stands now</b></summary>
@@ -101,7 +107,8 @@ it stands now:
 - High availability of any component. **Now:** still not provided.
 - Long-term queryable log history. **Now:** built: every container's logs are archived on the central host and
   searchable, within the disk and retention limits.
-- Audit trail. **Now:** still none beyond single log lines for token changes and history deletes.
+- Audit trail. **Now:** still none beyond single log lines for token changes, history deletes and host changes; only a
+  host change's line names the user.
 - Rate limiting per user or per host. **Now:** still none for login, REST or subscribe; MCP reads share a per-host
   budget.
 - Load-validated JetStream retention sizing. **Now:** still not validated; the stream limits are placeholders.
@@ -206,9 +213,14 @@ reach the dashboard, replace each with a random value of at least 32 bytes, for 
 
 ## Multiple hosts
 
-A remote host runs only an agent. The central host builds the agent's bundle with `hostctl`, and the agent dials out
-to the central host's NATS listener over TLS. Adding a host, its NATS address and rotating its credentials are in
-[`docs/operator-runbook.md`](docs/operator-runbook.md) §1 and §2.
+A remote host runs only an agent, which dials out to the central host's NATS listener over TLS. To add one, sign in as
+an admin, open **Hosts & Agents**, choose **Add Host**, and paste the command it shows on the server. The server needs
+Linux on x86-64, Docker with Compose 2.24 or later, and `curl` 7.44 or later. It makes its own key, which never leaves
+it. **Rotate**, **Upgrade** and **Remove** are on the same page.
+
+The central host needs one setup step first: an address that the servers can reach, and two open ports. That step is in
+[`docs/operator-runbook.md`](docs/operator-runbook.md) §1, and adding a host is in §2. For a server that cannot use the
+command, `hostctl` builds a bundle that you copy there by hand (§2 too).
 
 ### Reaching the dashboard from another device
 
@@ -238,7 +250,8 @@ network you trust.
   least 32 bytes (for example `openssl rand -hex 32`) before any other device can reach the dashboard. Off loopback,
   `make up` refuses to start while any of them is unchanged, so they cannot be forgotten.
 - The admin password is generated per install and kept in `.hostctl/admin_password`.
-- The dashboard, the backend and MCP speak plain HTTP. Only the NATS listener requires TLS.
+- The dashboard, the backend and MCP speak plain HTTP. Only the NATS listener and the enrollment listener for new
+  hosts require TLS.
 - Every signed-in user can read every host's logs, metrics and history.
 
 [`docs/security.md`](docs/security.md) lists what is enforced, with the code and tests behind each control, and what
@@ -296,6 +309,19 @@ touches the network. Before the frontend gates it runs the four Python gates (`p
 - **Exit codes:** `scripts/drills/drills.mjs` exits 0 when every leg passes, 1 on any FAIL or INCONCLUSIVE, and 2
   when the rig is blocked and nothing was judged. Through Make, any non-zero result shows up as `Error <n>`. Its flags
   and outputs are described at the top of `scripts/drills/drills.mjs`.
+
+`make host-drill` takes one remote host through its whole life in containers: it enrolls with the pasted command,
+streams logs, is upgraded, rotated and removed, and stays refused after central signs its account again.
+
+- **What it needs:** Docker with a linux/amd64 engine, and Go. The first run downloads the images it needs. It does not
+  need the stack.
+- **What it starts:** a few containers under random names on a network of their own, with no published port. **One of
+  them is privileged**, because it runs a Docker engine of its own and plays the server.
+- **What it leaves alone:** the running stack, `.hostctl/`, `.env`, and every container, image, volume and network that
+  it did not make. It removes its own at the end; Docker's build cache stays.
+- **Time and exit codes:** about 3 minutes once the images are there. The script `scripts/drills/host-lifecycle.sh`
+  exits 0 when the drill passes, 1 when it fails, and 2 when it could not run. Through Make, any non-zero result shows
+  up as `Error <n>`.
 
 ## Documentation
 

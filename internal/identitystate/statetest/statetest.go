@@ -86,7 +86,14 @@ type Options struct {
 	// WithoutSigningKey starts a server that does not trust the operator signing key, as one does that
 	// started before init listed it.
 	WithoutSigningKey bool
+	// JetStream gives the server JetStream with the nats service's file limit, and a store that Recreate and
+	// Restart keep. The state must size APP for the streams, as hostctl init does and New does not.
+	JetStream bool
 }
+
+// maxFileStore is max_file_store of deploy/nats/nats-server.conf. Without it the server takes its limit from the
+// disk, and may refuse the account.
+const maxFileStore = 3 << 30
 
 // Server is a running server and what a restart of it keeps.
 type Server struct {
@@ -97,6 +104,7 @@ type Server struct {
 	operator *jwt.OperatorClaims
 	system   string
 	dir      string // the resolver's directory, the nats service's volume
+	store    string // JetStream's directory on the same volume; empty without it
 }
 
 // Serve starts a server from the state's include, as recreating the nats service does: TLS, operator mode,
@@ -104,22 +112,22 @@ type Server struct {
 // include is read with the server's own parser.
 func Serve(t testing.TB, state string, opts Options) *Server {
 	t.Helper()
-	return serve(t, state, opts, t.TempDir())
+	return serve(t, state, opts, t.TempDir(), "")
 }
 
-// Recreate stops the server and starts one from the include as it is now, on the same resolver directory, as
-// make down and make up do.
+// Recreate stops the server and starts one from the include as it is now, on the same volume, as make down and
+// make up do.
 func (s *Server) Recreate(t testing.TB, state string, opts Options) *Server {
 	t.Helper()
 	s.stop()
-	return serve(t, state, opts, s.dir)
+	return serve(t, state, opts, s.dir, s.store)
 }
 
 // Restart stops the server and starts it again with nothing but what it had stored itself.
 func (s *Server) Restart(t testing.TB) *Server {
 	t.Helper()
 	s.stop()
-	next := &Server{opts: s.opts, operator: s.operator, system: s.system, dir: s.dir}
+	next := &Server{opts: s.opts, operator: s.operator, system: s.system, dir: s.dir, store: s.store}
 	next.start(t, nil)
 	return next
 }
@@ -139,7 +147,7 @@ func (s *Server) stop() {
 	s.WaitForShutdown()
 }
 
-func serve(t testing.TB, state string, opts Options, dir string) *Server {
+func serve(t testing.TB, state string, opts Options, dir, store string) *Server {
 	t.Helper()
 	text, ok, err := identitystate.ReadFile(identitystate.Path(state, identitystate.IncludeRel), identitystate.IncludeRel)
 	if err != nil || !ok {
@@ -160,7 +168,7 @@ func serve(t testing.TB, state string, opts Options, dir string) *Server {
 	if opts.WithoutSigningKey {
 		op.SigningKeys = nil
 	}
-	s := &Server{opts: opts, operator: op, system: fmt.Sprint(inc["system_account"]), dir: dir}
+	s := &Server{opts: opts, operator: op, system: fmt.Sprint(inc["system_account"]), dir: dir, store: store}
 	s.start(t, preload)
 	return s
 }
@@ -177,7 +185,13 @@ func (s *Server) start(t testing.TB, preload map[string]any) {
 		}
 	}
 	o := natstest.Options(t)
-	o.JetStream = false // a stream would need APP's limits; the account rules do not
+	o.JetStream = s.opts.JetStream // off by default: a stream needs APP's limits; the account rules do not
+	if s.opts.JetStream {
+		if s.store == "" {
+			s.store = o.StoreDir
+		}
+		o.StoreDir, o.JetStreamMaxStore = s.store, maxFileStore
+	}
 	natstest.RequireTLS(t, o, s.opts.PKI)
 	claims := *s.operator
 	claims.SigningKeys = slices.Clone(s.operator.SigningKeys)

@@ -3,11 +3,20 @@
 Every `hostctl` and `make` command in an `sh` block below is checked against `hostctl`'s own help and the
 Makefile by `scripts/hostctl/runbook_test.go`. If one stops matching, `go test ./scripts/hostctl` fails.
 
-This is the operator procedure for frondro's hosts. It covers the one-time central setup, adding a host
-and installing its bundle on a remote Linux machine, the egress rule, rotating and removing a host's
-credential, `check`, troubleshooting, the log archive (§9), the metrics history (§10) and the SRE
-agent's identity (§11). `hostctl` is the operator surface: there
-is no admin page, and every change it makes is printed to stdout as it lands.
+This is the operator procedure for frondro's hosts. It covers the one-time central setup, adding a remote
+Linux machine, the egress rule, rotating and removing a host's credential, `check`, troubleshooting, the
+log archive (§9), the metrics history (§10) and the SRE agent's identity (§11).
+
+**The normal way is the dashboard.** An administrator adds, rotates, upgrades, edits and removes remote hosts on
+**Hosts & Agents** (`/admin/hosts`). Adding, rotating and upgrading each give one command to paste on the server.
+Central never connects to a server: whoever has a shell there runs that command.
+
+**`hostctl` is the setup tool and the recovery path.** `make up` runs it to set central up. Use it by hand:
+- while the dashboard or the `issuer` service is down;
+- for a server that is installed from a bundle (§2);
+- for what `check` reports (§6).
+
+Both change the same state, and every change `hostctl` makes is printed to stdout as it lands.
 
 ## Conventions
 
@@ -28,11 +37,13 @@ does not copy it.
 | `<central-ipv4>` | the one IPv4 address the central host publishes NATS on (§1) |
 | `<remote>` | the remote host for `ssh` and `scp`, as `user@host` |
 | `<gid>` | the remote host's docker group id (§2) |
+| `<host_id>` | the id of the host, as the dashboard shows it |
+| `<token>`, `<pin>` | the values of the lines `T=` and `P=` of a pasted command (§2) |
 | `<version>` | the version `make version` prints, which names the upgrade pack's directory (§9.2, §12) |
 
-The host id in the examples is the literal `host_03`. Use your own id everywhere if it differs. A
-placeholder left in place fails before anything runs: bash reads `<gid>` as a redirect from a file
-that does not exist, and inside quotes `hostctl` refuses the value.
+`host_03` is the literal id of a host that is installed from a bundle, in all examples for one. Use your own id
+everywhere if it differs. A placeholder left in place fails before anything runs: bash reads `<gid>` as a
+redirect from a file that does not exist, and inside quotes `hostctl` refuses the value.
 
 **Flags and files.**
 - Flags precede the host id.
@@ -43,8 +54,11 @@ that does not exist, and inside quotes `hostctl` refuses the value.
 - The registry is `<state>/registry/persistence.json`. `hostctl add` seeds it from the committed
   `deploy/backend/persistence.json`, which no tool writes, and gives the user `admin` a generated
   password, written to `<state>/admin_password` (mode 0600) with only its bcrypt hash in the registry; it
-  is never re-minted. Hosts change only through `hostctl`. Users are added by hand, as §11.1 shows, and
-  count from the backend's next start. Never edit the seed.
+  is never re-minted. Never edit the seed.
+- Hosts change only through the dashboard or `hostctl`, which wait for each other. **Never edit `hosts[]` by
+  hand.** Users are added by hand, as §11.1 shows, and count from the backend's next start. **Edit them only while
+  no host change runs**, in the dashboard or in `hostctl`: both write the whole file, and your edit
+  could be lost, or undo theirs.
 
 **Two hostctl commands at once.** `init`, `add`, `remove`, `rotate` and `rollback` take a lock on `<state>`,
 so they wait for each other. That includes `make up`, which runs `init` and `add`. After 30 seconds a waiting
@@ -53,9 +67,17 @@ command gives up, changes nothing, and its message names who holds the lock and 
 run hostctl on one state directory from two systems at once, for example Windows and WSL: neither sees the
 other's lock.
 
-The `issuer` service takes the same lock, for the moments in which it changes a host. If it was killed in one,
-its next start clears what it left. If it cannot start, for example after `make down`, `hostctl` keeps saying that
-the issuer holds the lock. Clear it by hand:
+The `issuer` service, which makes the page's changes, takes the same lock for the moments in which it changes a
+host. So the page and `hostctl` wait for each other too. The page gives up after 15 seconds: it says that the
+state is locked and that nothing was changed. Try again.
+
+Two crashes leave the lock behind:
+- **A crashed `hostctl` can block the page.** This happens on Docker Desktop, or after a power cut. The page keeps
+  saying that the state is locked by `hostctl`. The next `hostctl` command that changes the state clears it, for
+  example the `init` in §8.
+- **A crashed issuer can stop `hostctl`, and with it the next `make up`.** The issuer's next start clears what it
+  left. If it cannot start, for example after `make down`, `hostctl` keeps saying that the issuer holds the lock.
+  Clear it by hand:
 
 ```sh
 # central host, repository root
@@ -121,7 +143,9 @@ failure as exit status 1, so read stderr, not the number.
 - Commands are in `sh` blocks, one per line, with no prompt. The first line says where the block
   runs:
   - `# central host, repository root`: Git Bash on Windows (the Makefile's shell) or any POSIX shell.
-  - `# remote host, ~/host_03`: bash on the remote Linux host, in the bundle directory.
+  - `# remote host, ~/host_03`: bash on the remote Linux host, in the bundle directory. `~/<host_id>` is the
+    directory of any host.
+  - The clean-up lines of §5 have no such line, because they are the dashboard's own.
 - Output is in `text` blocks. `…` marks an elided part, and a NATS identity is written `U·····`.
 - From §9 on, blocks are paste-safe: no `#` line, no trailing comment, no loop,
   and each command is one line under 80 characters. The prose line above each block says where it
@@ -130,8 +154,10 @@ failure as exit status 1, so read stderr, not the number.
 
 ## 1. Central setup (once)
 
-A remote agent dials NATS directly over TLS on port 4222, at one address the central host owns. The
-dev stack publishes NATS on loopback, so this setup moves it once.
+A remote agent dials NATS directly over TLS on port 4222, at one address the central host owns. A server also
+needs port 8443 at the same address while it enrolls, rotates or upgrades with a pasted command. The
+dev stack publishes both on loopback, so this setup moves them once. While `NATS_PUBLISH_ADDR` is loopback,
+**Hosts & Agents** says that new hosts cannot connect yet, and gives out no token.
 
 1. Pick `<central-ipv4>`. It must be one unicast IPv4 address that the central host owns and the
    remote host can reach (e.g. `tailscale ip -4`). `hostctl pki` refuses `0.0.0.0` and any IPv6
@@ -162,25 +188,101 @@ hostctl pki: server certificate issued (…) (pki/server.crt, expires …): …,
 hostctl pki: nats publish address <central-ipv4>
 ```
 
-4. Allow inbound TCP 4222 on `<central-ipv4>` in the central host's firewall, and TCP 8443
-   (`ENROLLMENT_PUBLISH_PORT`) for enrolling and upgrading hosts. The second one may stay closed at
-   other times. These are the only inbound ports that remote hosts need, and both are on the central host only.
-   On Docker Desktop for Windows, Windows Defender Firewall may block them.
+4. Open the firewall, as *The two ports* below says.
 
    If another program already has 8443 on that address, `make up` fails with "port is already
    allocated": set `ENROLLMENT_PUBLISH_PORT` in `.env` to another port, and allow that one instead.
 
 This step restarts the stack once. Adding, removing and rotating a host never restart anything.
 
+**The two ports.** These are the only inbound ports that remote hosts need, and both are on the central host only.
+
+| Port | Used by | When to open it |
+|---|---|---|
+| TCP 4222 on `<central-ipv4>` | every remote agent, all the time (NATS over TLS, with the host's own credential) | always, for the hosts' addresses only |
+| TCP 8443 on `<central-ipv4>` (`ENROLLMENT_PUBLISH_PORT`) | the pasted command, while a server enrolls, rotates or upgrades | for the same addresses, before the command is pasted; close it afterwards |
+
+- Port 8443 serves the exchange of a one-time token for an identity, and three downloads that are not secret: the
+  install script, the agent image and the agent's compose file. Nothing of the dashboard or its API is there.
+- Close it between uses, because it is the one port that answers without a credential. A running agent does not
+  need it.
+- On a tailnet such as Tailscale, use an access policy that lets only your hosts reach these two ports.
+- On Docker Desktop for Windows, Windows Defender Firewall may block both.
+- Never open the backend's own port, 8080. It stays on loopback.
+
 Once NATS is off loopback, `127.0.0.1:4222` is no longer published. The NATS integration tests then
 skip as blocked, and `scripts/drills` and `scripts/read-agent-heartbeat` assume the loopback default.
 
-## 2. Add a host and install its bundle
+## 2. Add a host
+
+### From the dashboard
+
+**What the server needs:**
+- §1 is done, and the server can reach `<central-ipv4>` on ports 4222 and 8443.
+- Linux on x86-64: `uname -m` shows `x86_64`. The agent image has no other architecture.
+- Docker Engine with Compose 2.24 or later, and `curl` 7.44 or later.
+- A user who may use Docker: a member of the `docker` group, or root.
+
+**Steps:**
+1. In the dashboard, open **Hosts & Agents** and choose **Add Host**. Give a name and a host id. The id is
+   permanent. *Log history* says how much of the logs that Docker already holds the server sends first.
+2. Copy the command. It contains a token that works once and is shown only while the window is open.
+3. On the server, paste **all lines at once** and add nothing. They run in `sh`, `bash`, `dash` and `zsh`. They
+   do not run in `fish`: start `sh` first.
+4. Wait for the last line, `install: host <host_id> is connected (agent …). Its files are in …`. The window in the
+   dashboard then shows the host as online.
+
+If the window was closed too early, or the token expired (`ENROLLMENT_TOKEN_TTL`), choose **New token** on the
+host. The earlier command stops working. **Cancel** drops a host that has not enrolled.
+
+The line `P=` is the fingerprint of central's enrollment certificate. If another server answers, `curl` stops
+before anything runs and before the token is sent. The fingerprint does not protect the server from central
+itself: whoever controls central decides what the command does.
+
+Copy the command yourself, from a dashboard that you opened over HTTPS, through `localhost` or an SSH tunnel, or
+over a network that encrypts. Over plain HTTP on any other network, somebody could read the token or change the
+command. The page shows a warning then.
+
+**What it leaves on the server:**
+- the directory `~/<host_id>`, mode `0700`, with `docker-compose.yml`, `agent.env`, `ca.crt` and
+  `agent-<host_id>.creds`. The last one holds the host's private key. The key was made on the server and has never
+  left it.
+- the image `docker-observability-agent`, and after an upgrade also `docker-observability-agent:previous`, the
+  image that worked before.
+
+**If it stops.** The command says what happened. A run that fails before it starts the agent puts back what it
+changed. When the token has already been handed to the agent's `enroll` step, one of two sentences says what became
+of it:
+
+- `The token was not used and still works until it expires.` Correct the cause, then paste the same command again.
+- `Do not use this token again. Ask for a new one in the dashboard (New token).` The token is used up, or nobody can
+  be sure that it is not. Choose **New token**, then paste the new command.
+
+| What it says | The token | What to do |
+|---|---|---|
+| a line from `curl` only, for example that the public key does not match | not used | Copy all lines again. If the key still does not match, something else answers at this address. If the connection is refused or times out, check port 8443 (§1). |
+| a missing tool, Docker, the platform, Compose, or a directory that is not empty | not used | Correct what it names, then paste again. |
+| `central has no install files yet` | not used | On central, run `make install-files` (`make up` runs it too). Then paste again. |
+| `could not download …`, or `… does not match its checksum` | not used | Paste again. If the line is too slow for the image, use a bundle (below). |
+| `Central refused the token: it is wrong, used, expired or cancelled.` | not good | **New token**. Every bad token gets this one answer. The issuer's log on central has the reason (§7). |
+| `the agent started but did not connect within 60 seconds. It keeps trying.` | used | The server is enrolled. Follow the printed lines to see the agent's log, and check port 4222 (§1). To retry, use the host's **Upgrade** command, not the token. If there was a working image before, the lines to go back to it are printed too. |
+| nothing: the run was killed, or the machine went down | see the page | If the page still shows the host as not enrolled, paste again. If it shows the host as enrolled, paste its **Upgrade** command. If neither works, use **New token** or **Rotate**. |
+
+A run that was killed may leave a directory `~/agent-install.*`, the image tag
+`docker-observability-agent:before-install`, or the new image. Delete the directory; the next run deals with the
+rest.
+
+### From a bundle
+
+A bundle is made on central and copied to the server. Use it for a server that cannot reach port 8443, that has no
+suitable `curl`, or whose line is too slow for the download; for a server that is not x86-64, if central has the same
+platform; and while the dashboard or the issuer is down. **A bundle host's private key is made on central,** and
+stays there until the host is rotated from the dashboard (§4). The rest of this part uses the id `host_03`.
 
 **Prerequisites.**
 - §1 is done.
-- The remote runs Linux on the platform that `make agent-bundle` prints, which is `linux/amd64`
-  today: `uname -m` shows `x86_64`. The image has a single architecture.
+- The remote runs Linux on the platform that `make agent-bundle` prints, which is `linux/amd64` when central is
+  an x86-64 machine: `uname -m` shows `x86_64`. The image has a single architecture.
 - The remote has Docker Engine with Compose 2.24.0 or later. The unit's `env_file` `path:` syntax
   needs it.
 - You can `ssh` to the remote as a user who can run `docker`.
@@ -217,6 +319,7 @@ make agent-bundle: …/bundles/host_03 holds host host_03's bundle; agent-image.
 - A `notice: NATS_URL is loopback` line means §1 is not done.
 - A refusal naming `pki/server.crt` is a TLS name mismatch (§7).
 - The platform in the last line must match the remote.
+- If the dashboard already showed the host as not enrolled, `add` replaces that entry. Set its name again there.
 
 On the remote, log in with `ssh <remote>`. Set the bundle's modes (`scp -p` from Windows is not
 trusted to keep them), load the image, and start the agent:
@@ -249,12 +352,66 @@ hostctl check: host host_03 ok: identity U····· (creds/agent-host_03.creds)
 hostctl check: 2 hosts, 0 inconsistencies
 ```
 
+### The enroll step by hand, without the install script
+
+The pasted command runs a script, and the script calls the agent's own `enroll`. You can call it yourself when the
+script cannot run on the server but port 8443 is reachable. It needs a token from **Add Host** or **New token**, the
+agent image and the agent's compose file. The upgrade pack holds the last two (§9.2).
+
+1. On the server, make the directory. The name is the host id:
+
+   ```sh
+   # remote host, home directory
+   mkdir -m 700 ~/<host_id>
+   ```
+
+2. On central, build the pack and copy it there:
+
+   ```sh
+   # central host, repository root
+   make agent-upgrade-pack
+   scp -p <state>/upgrade/<version>/* <remote>:<host_id>/
+   ```
+
+3. On the server, load the new image first. An older agent does not know `enroll`. Take the values of `T` and `P`
+   from the lines `T=` and `P=` of the command in the dashboard. `base` is its address without `/install`:
+
+   ```sh
+   # remote host, ~/<host_id>
+   docker load -i agent-image.tar
+   T=<token>
+   P=<pin>
+   base=https://<central-ipv4>:8443
+   dir=$PWD
+   gid=$(stat -c %g /var/run/docker.sock)
+   printf '%s\n' "$T" | docker run --rm -i --pull never --user "$(id -u):$(id -g)" \
+     --mount "type=bind,source=$dir,target=/host" docker-observability-agent \
+     enroll -url "$base" -pin "$P" -docker-gid "$gid" -dir /host
+   ```
+
+4. Start the agent. By default a new agent sends all the logs that Docker still holds; the first line limits that to
+   the last 30 days. Leave that line out if you want everything, and for a rotation:
+
+   ```sh
+   # remote host, ~/<host_id>
+   printf '\nLOG_ARCHIVE_BACKFILL_MAX_AGE=720h\n' >> agent.env
+   docker compose --env-file agent.env up -d --force-recreate
+   docker compose --env-file agent.env logs --tail 20 agent
+   ```
+
+`enroll` ends with 0 when it is done, 1 when it failed and 2 when it was called wrongly. 125 to 127 are Docker's
+own. After 1 or 2 the directory holds what it held before, and the output says what became of the token.
+
 ## 3. The egress rule (remote host)
 
 The agent opens no inbound port. It needs outbound TCP to `<central-ipv4>:4222` (its `NATS_URL`)
 only. Allow that and nothing else. The remote needs no inbound port at all.
 
-Apply the rule after the first `up` in §2, because the agent's network `obs-agent_default` exists
+**The agent and the machine are two things.** The running agent needs 4222 and nothing else. The machine itself needs
+8443 on central while it enrolls, rotates or upgrades with a pasted command. The rule below does not block that,
+because it matches only the agent's own network.
+
+Apply the rule after the agent's first start (§2), because the agent's network `obs-agent_default` exists
 only from then on. This example uses iptables' `DOCKER-USER` chain, which Docker evaluates before its
 own rules:
 
@@ -281,9 +438,37 @@ How the example works, and its limits:
   chain, but container egress is forwarded and never passes through it. Docker also documents Docker
   and ufw as incompatible.
 
-## 4. Rotate a host's credential (two steps)
+## 4. Rotate a host's credential
 
-Rotation is two steps. `rotate` mints a new identity beside the old one, so both are live. You then
+A rotation gives a host a new identity. The old one stays valid beside it until you finish, so the host is never cut
+off in between.
+
+### From the dashboard
+
+1. On **Hosts & Agents**, choose **Rotate** on the host. Copy the command, and paste it on the server as in §2. The
+   agent makes a new key there and restarts with it. Its settings in `agent.env` stay.
+2. Check the command's last line: `install: host <host_id> is connected (agent …)`.
+3. Choose **Finish**. That revokes the old identity within seconds.
+
+**Why Finish is held back.** It is offered only once central has seen the agent restart after the new identity was
+issued. That shows a restart. It does **not** show which key the agent uses, so look at the command's last line
+first. If Finish stays held back, paste the command that the host's details show there. It restarts the agent with
+the identity stored on the server. Then reload the list.
+
+- **New token** on a rotation that waits for Finish starts it again and revokes the newer identity. If the server
+  already uses that one, it is cut off until you paste the new command.
+- The last registered host can be rotated.
+- This also works for a host that was installed from a bundle. From then on the host holds its own key. After
+  **Finish** its old key opens nothing any more, and the next `make up` deletes the old `.creds` file on central.
+  Delete `<state>/bundles/<host_id>` yourself, if it is still there: it holds a copy of the old key.
+- The agents of the central stack (`host_01`, and `host_02` with the `multihost` profile) are not rotated here. Use
+  `hostctl`.
+
+### With `hostctl`
+
+Use this while the dashboard or the issuer is down, for a server that cannot reach port 8443, and to finish a rotation
+that the dashboard cannot. **It makes the new private key on central,** also for a host that held its own key
+until now. `rotate` mints a new identity beside the old one, so both are live. You then
 install the new credential on the remote. `rotate -finish` then revokes the old identity.
 
 **Step 1: mint.**
@@ -345,13 +530,50 @@ hostctl check: 2 hosts, 0 inconsistencies
 
 **Warning.** Running `-finish` before the remote runs the new credential cuts the host off. It
 revokes the identity the remote still holds (see "Revoked credential" in §7). `-finish` connects to
-`tls://<central-ipv4>:4222`, so the stack must be up.
+`tls://<central-ipv4>:4222`, so the stack must be up. It does not wait for a restart as the dashboard does.
+
+`rotate -finish` also finishes a rotation that was started in the dashboard. Use it when the page holds Finish back
+and you know that the server runs with the new identity.
 
 ## 5. Remove a host
 
 Before removing a host, delete the history of any removed container you want gone (§9.7). Once the host is
 removed from the registry, its containers' log lines and metric series can no longer be read or deleted through
 the app.
+
+### From the dashboard
+
+On **Hosts & Agents**, choose **Remove** on the host and confirm. Its connection closes within seconds. From then on
+central refuses it, also after a `make up`. The backend drops the host at its next registry reload, with no
+restart.
+
+Then clean up the server. The page shows these lines with the host's id filled in. Paste them there, as the user who
+installed the agent, or as root:
+
+```sh
+H=<host_id>
+cd ~/${H:?} && docker compose --env-file agent.env down &&
+cd ~ && rm -rf ~/$H &&
+docker image rm docker-observability-agent docker-observability-agent:previous
+```
+
+- If the agent was installed elsewhere, change `~/${H:?}` and `~/$H`. The install command's last line named the
+  directory.
+- `:previous` exists only after an upgrade. A message that this image does not exist is harmless.
+- **If one line fails, the rest does not run,** and pasting everything again often fails earlier. Do what is left by
+  hand:
+  - `cd` failed: the directory is somewhere else, or this is another user. Find the agent with
+    `docker ps -a --filter label=com.docker.compose.project=obs-agent`.
+  - `down` failed: remove that container with `docker rm -f`, then the directory and the images.
+  - `rm` failed: the directory belongs to another user. Delete it as that user or as root, then remove the images.
+
+The page refuses to remove the last registered host, because one is always needed: add another host first. It also
+refuses the agents of the central stack, `host_01` and `host_02`.
+
+A host that was installed from a bundle also has files on central. Delete `<state>/bundles/<host_id>`: no tool does
+it. The next `make up` deletes the host's revoked `.creds`.
+
+### With `hostctl`
 
 Revoke the host first, then stop its agent, then delete both copies of the bundle.
 
@@ -369,11 +591,7 @@ hostctl remove: APP pushed to tls://<central-ipv4>:4222 (code 200)
 hostctl remove: host host_03 removed
 ```
 
-```sh
-# remote host, ~/host_03
-docker compose --env-file agent.env down
-cd ~ && rm -rf ~/host_03
-```
+On the remote, paste the clean-up lines above with `H=host_03`. Then, on central, delete the bundle:
 
 ```sh
 # central host, repository root
@@ -399,7 +617,8 @@ go run ./scripts/hostctl check
 ```
 
 `check` is offline. It reads `<state>`, connects to nothing and changes nothing, so it is safe to run
-at any time. Beside a running change it may show a half-done state: run it again.
+at any time. It covers every host, also those added from the dashboard. Beside a running change it may show a
+half-done state: run it again.
 - It prints one line per registered host, then a line for each identity without a host and each
   pending rotation.
 - The last line is `hostctl check: <n> hosts, <k> inconsistencies`.
@@ -409,10 +628,10 @@ at any time. Beside a running change it may show a half-done state: run it again
 | Kind | Meaning | Fix |
 |---|---|---|
 | `no-identity` | a registered host with no `creds/agent-<id>.creds` and no `shared/enrolled/agent-<id>.jwt` (the public record of a host that holds its own key) | `add -exist-ok <id>`, or `remove <id>` |
-| `revoked-identity` | a registered host whose identity is revoked: a `remove` stopped part-way | `remove <id>` |
+| `revoked-identity` | a registered host whose identity is revoked: a removal stopped part-way | `remove <id>`; or, on the page, **Remove** again |
 | `bad-identity` | the host's `.creds`, or its `shared/enrolled/agent-<id>.jwt`, does not verify (another operator, a tag other than `host:<id>`, or a seed mismatch); or the host has both and no rotation joins them | by hand: hostctl does not repair it. If the line says that no rotation joins them, `remove <id>`, then add the host again |
 | `no-host` | a `creds/agent-<x>.creds` or a `shared/enrolled/agent-<x>.jwt` with no registered host; the line says whether it is live or revoked | `remove <x>` (a misnamed file: delete it by hand) |
-| `rotation-pending` | a rotation between its two steps, or an orphaned or malformed record | `rotate -finish <id>` or `remove <id>`; re-run `rotate <id>` if the line says the first step did not complete |
+| `rotation-pending` | a rotation between its two steps, or an orphaned or malformed record | `rotate -finish <id>` or `remove <id>`; re-run `rotate <id>` if the line says the first step did not complete. Or, on the page, **Finish** (§4), or **New token** if the page says that a new token was cut off halfway |
 
 ## 7. Troubleshooting
 
@@ -424,13 +643,16 @@ at any time. Beside a running change it may show a half-done state: run it again
   - the address is not in `NATS_TLS_SERVER_NAMES`;
   - the certificate was reissued (`make pki` or a bare `pki`) without recreating the stack, so `nats`
     still serves the old one;
-  - the bundle's `ca.crt` comes from another state directory.
+  - the `ca.crt` on the server comes from another state directory.
 - **Fix:**
   - List the address in `NATS_TLS_SERVER_NAMES` and run `make up`.
   - After a `make pki` or a bare `pki` that printed `issued (`, run `make down` and then `make up`. A
     plain `make up` would see `kept` and not recreate. The refusal's "run make pki" is not enough on
     a running stack.
-  - If the CA changed, re-bundle and copy the whole bundle again (§2).
+  - If the CA changed, re-bundle and copy the whole bundle again (§2). For a host that enrolled with a pasted
+    command, choose **Rotate** in the dashboard and paste the command: it brings the new `ca.crt`. It keeps
+    `agent.env`, and says so if central's address there is no longer the right one. The **Upgrade** command
+    changes neither file.
 
 ```sh
 # central host, repository root
@@ -442,24 +664,26 @@ make up
 
 - **Symptom:** the agent logs `Authorization Violation` when it connects, or "authentication revoked"
   on a live connection. The unit restart-loops, and the host is `offline`.
-- **Cause:** the host's identity was revoked. Either the host was removed, or `rotate -finish` ran
-  before the remote ran the new credential.
+- **Cause:** the host's identity was revoked. Either the host was removed, or the rotation was finished before the
+  remote ran the new credential, or a new token was made for a rotation that the remote had already installed.
 - **Fix:**
   - If the host was removed, finish §5 on the remote.
-  - If `-finish` ran too early, install the current bundle: §4 step 2 (`bundle`, copy the `.creds`,
-    `up -d --force-recreate`). The current identity is live.
+  - If the host uses pasted commands, choose **Rotate** or **New token** in the dashboard and paste the command. It
+    needs no working credential on the host. The **Upgrade** command does not help: it keeps the identity.
+  - If the host uses a bundle and `-finish` ran too early, install the current bundle: §4 step 2 (`bundle`, copy the
+    `.creds`, `up -d --force-recreate`). The current identity is live.
 
 ### Duplicate agent
 
 - **Symptom:** the host is `degraded` with reason `duplicate_agent`. That means two sessions with
   overlapping receive windows: two agents running at once on one credential. A restart never flags it.
-- **Cause:** the bundle runs on two machines.
+- **Cause:** the files of one host run on two machines, for example after a copy of a virtual machine.
 - **Fix:**
-  - On each candidate machine, list the bundle agents. On every machine but the right one, run
-    `docker compose --env-file agent.env down` in its bundle directory.
+  - On each candidate machine, list the agents. On every machine but the right one, run
+    `docker compose --env-file agent.env down` in the host's directory.
   - The flag clears within `BACKEND_HOST_OFFLINE_AFTER` (35s).
-  - If you cannot reach the extra machine, rotate (§4): `rotate`, install on the right machine, then
-    `rotate -finish`, which revokes the copy's identity.
+  - If you cannot reach the extra machine, rotate the host (§4), install the new identity on the right machine
+    only, then finish the rotation, which revokes the copy's identity.
 
 ```sh
 # remote host, ~/host_03
@@ -486,7 +710,7 @@ sudo timedatectl set-ntp true
 
 - **Symptom:** the agent container exits, and its log shows `exec format error`.
 - **Cause:** the remote is not on the platform that `make agent-bundle` printed. The image has a
-  single architecture (`linux/amd64`).
+  single architecture (`linux/amd64`). The pasted command checks this first and refuses.
 - **Fix:** use an amd64 host.
 
 ### Compose says "set HOST_ID" or "set DOCKER_SOCKET_GID"
@@ -494,7 +718,8 @@ sudo timedatectl set-ntp true
 - **Cause:** the command lacks `--env-file agent.env`, or `DOCKER_SOCKET_GID` is empty because the
   bundle was written without `-docker-gid`.
 - **Fix:** always pass `--env-file agent.env`. For an empty gid, re-bundle with
-  `BUNDLE_ARGS="-docker-gid <gid>"` (§2), or set `DOCKER_SOCKET_GID=<gid>` in `~/host_03/agent.env`.
+  `BUNDLE_ARGS="-docker-gid <gid>"` (§2), or set `DOCKER_SOCKET_GID=<gid>` in the `agent.env` of the host's
+  directory.
 
 ### `add` refuses a revoked identity
 
@@ -506,6 +731,28 @@ sudo timedatectl set-ntp true
 # central host, repository root
 go run ./scripts/hostctl remove host_03
 go run ./scripts/hostctl add host_03
+```
+
+### The page says …
+
+These are the answers of **Hosts & Agents** when a change does not go through. Hosts, logs and
+metrics keep working meanwhile.
+
+| The page says | Meaning | What to do |
+|---|---|---|
+| "the identity state is locked … nothing was changed" (`busy`) | `hostctl` or another change held the lock for 15 seconds | Try again. If it stays, see *Two hostctl commands at once* (Conventions). |
+| "the revocation is saved, but the NATS server did not take it" (`not_applied`) | the server started before it trusted the issuer's key | Run `make down`, then `make up`, then repeat the action. The text says whether hosts stay connected until then. |
+| "… did not confirm it. Repeat this to complete it" (`unconfirmed`) | the change is saved, but the NATS server has not shown it | Choose the same action again. |
+| "The issuer did not answer in time. The change may have been made" (`outcome_unknown`) | nobody knows yet | Reload the list first. Do not assume that it failed. |
+| "The issuer service does not answer. Nothing was changed." (`issuer_unavailable`) | the `issuer` container is down or still starting | Look at its log (below). Hosts, logs and metrics are not affected. Until it runs, use `hostctl`. |
+| "host … is neither registered nor pending", after Remove was repeated | the first Remove did it | Nothing on central. Clean up the server (§5). |
+
+On the server, a refused token always gives the same answer: `Central refused the token: it is wrong, used, expired or
+cancelled.` It does not say which, so that nobody can test tokens. The issuer's log has the reason:
+
+```sh
+# central host, repository root
+docker logs --tail 50 docker-observability-issuer-1
 ```
 
 ## 8. Reference
@@ -629,7 +876,8 @@ make up
 
 **Heartbeat interval.** `bundle` copies the central `AGENT_HEARTBEAT_INTERVAL` into `agent.env`, and
 the backend's stale and offline thresholds assume the two match. If the central value changes,
-re-bundle and install the new `agent.env`:
+re-bundle and install the new `agent.env`. A host that enrolled with a pasted command has no bundle: change
+`AGENT_HEARTBEAT_INTERVAL` in its `agent.env` by hand, then run the last of these commands there.
 
 ```sh
 # central host, repository root
@@ -643,7 +891,7 @@ chmod 644 ~/host_03/agent.env
 docker compose --env-file agent.env up -d --force-recreate
 ```
 
-**A unit running on Windows.** If a bundle agent runs from `<state>/bundles/<id>/` on a Windows
+**A bundle's unit running on Windows.** If a bundle agent runs from `<state>/bundles/<id>/` on a Windows
 host, run `docker compose --env-file agent.env down` in that directory before re-bundling the same
 host. Windows may refuse to replace a bind-mounted `.creds` while the unit runs.
 
@@ -708,13 +956,21 @@ docker logs --tail 20 docker-observability-archiver-1
 docker system df -v
 ```
 
-### 9.2 Upgrading remote bundles
+### 9.2 Upgrading remote hosts
+
+**The normal way is the dashboard.** An administrator finds **Upgrade this host** on the host's own page and on
+**Hosts & Agents**, while the host's version badge says it differs from the central stack or its version is
+unknown. The panel leads with one command to paste on the host: it downloads the image and the unit from the
+central server (port 8443, §1) and restarts the agent. **The upgrade pack is the manual way,** for a host that
+cannot reach that port or has no suitable `curl`. Both work for a host that enrolled with a pasted command and for
+one from a bundle, and both keep the host's identity: its `agent.env`, its `.creds` and `ca.crt` stay as they are.
+After either way, reload the page to confirm the badge has cleared.
 
 Upgrade the central host first: an agent with the log archive on exits 1 while it is newer than the
 central stack. Until the central host is upgraded, such a remote can set `LOG_ARCHIVE_MAX_CONTAINERS=0`
 (§9.5). Build the upgrade pack right after upgrading the central host (§9.1), from the same tree, so
 both report one version (§12). The pack holds the agent image, the unit and `README-upgrade.md`, and
-nothing host-specific, so one pack serves every host. Build it and copy it into the host's bundle
+nothing host-specific, so one pack serves every host. Build it and copy it into the host's
 directory, central host, repository root:
 
 ```sh
@@ -737,20 +993,15 @@ its `agent.env`, its `.creds` and `ca.crt`: the pack replaces only the image, th
 README. Each version keeps its own directory under `<state>/upgrade/`, so an older pack can be installed
 the same way. A directory no host needs can be deleted.
 
-An administrator finds **Upgrade this host** in the dashboard, on the host's own page and on **Hosts &
-Agents**, while the host's version badge says it differs from the central stack or its version is
-unknown. The panel leads with one command to paste on the host: it downloads the image and the unit
-from the central server, and the host keeps its `agent.env`, its `.creds` and `ca.crt`. The steps of
-this section are folded under it, filled in for the host. After either way, reload the page to confirm
-the badge has cleared.
+The dashboard shows the steps of this section too, folded under the command and filled in for the host.
 
 A host whose agent predates the log archive backfills every log line Docker still holds on its first
 start. To set a floor first, append `LOG_ARCHIVE_BACKFILL_MAX_AGE` to its `agent.env` (for example
 `720h`, the last 30 days), as §9.5 appends a line: a backup, then `>>`.
 
 A full re-bundle, `make agent-bundle HOST=host_03 BUNDLE_ARGS="-docker-gid <gid>"` (§2), stays for a
-first install and after a rotation. Its new `agent.env` replaces the old one: re-apply any line you had
-changed, as §9.5 does (a backup, then `>>`).
+first install from a bundle and after a rotation with `hostctl`. Its new `agent.env` replaces the old one:
+re-apply any line you had changed, as §9.5 does (a backup, then `>>`).
 
 ### 9.3 Docker log rotation
 

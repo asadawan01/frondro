@@ -8,9 +8,9 @@ searchable history of them. This page is the map: what runs where, how the data 
 - **The central host** runs the whole stack from one compose file
   ([`deploy/docker-compose/docker-compose.yml`](../deploy/docker-compose/docker-compose.yml)): the dashboard, the
   backend, the message bus, the stores, and an agent for its own Docker engine. `make up` starts it.
-- **A remote host** runs only an agent, installed from a bundle the central host builds
-  ([`operator-runbook.md`](operator-runbook.md) §2). The agent dials out to the central host's NATS listener over
-  TLS; nothing dials in.
+- **A remote host** runs only an agent, installed with one command from the dashboard, or from a bundle the central
+  host builds ([`operator-runbook.md`](operator-runbook.md) §2). The agent dials out to the central host's NATS
+  listener over TLS; nothing dials in.
 - **The agent is the only process that talks to Docker.** It reads the Docker socket and never writes to it. Every
   other service reaches the data through NATS or the backend.
 
