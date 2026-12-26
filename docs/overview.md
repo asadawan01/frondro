@@ -14,14 +14,15 @@ searchable history of them. This page is the map: what runs where, how the data 
 - **The agent is the only process that talks to Docker.** It reads the Docker socket and never writes to it. Every
   other service reaches the data through NATS or the backend.
 
-The default stack has ten services. Two more are opt-in: `agent_02` (the `multihost` profile, a second agent on the
+The default stack has eleven services. Two more are opt-in: `agent_02` (the `multihost` profile, a second agent on the
 same engine, for testing) and `sre-agent` (the `sre` profile).
 
 | Service | Role | Host port binding | What it may touch |
 |---|---|---|---|
 | `nats` | NATS server with JetStream: the durable log and event streams, and Core NATS for requests, stats and heartbeats | `NATS_PUBLISH_ADDR:4222` (default `127.0.0.1`; TLS and a per-identity `.creds` required; `make up` refuses `0.0.0.0` and IPv6). The monitoring port 8222 is never published | its data volume and its conf. Every identity is a JWT user with its own `.creds` and allow-list (`deploy/nats/permissions.json`): one agent per host, `backend`, `provisioner`, `archiver` and `metrics-writer` |
 | `centrifugo` | WebSocket fan-out to browsers | `PUBLISH_ADDR:8000` (default `127.0.0.1`) | calls the backend's subscribe and refresh hooks. It has no NATS access |
-| `backend` | REST API, NATS client, JetStream consumers, Centrifugo publisher, and the subscribe authority | `127.0.0.1:8080` only | NATS as `backend` and Centrifugo's server API; the log store and both metric stores (reads, and the admin delete), on their internal networks. No Docker socket |
+| `backend` | REST API, NATS client, JetStream consumers, Centrifugo publisher, the subscribe authority, and the enrollment listener for new hosts | the API on `127.0.0.1:8080` only; the enrollment listener on `NATS_PUBLISH_ADDR:8443` (default `127.0.0.1`; the port is `ENROLLMENT_PUBLISH_PORT`; TLS and a one-time token required) | the `issuer`; NATS as `backend` and Centrifugo's server API; the log store and both metric stores (reads, and the admin delete), on their internal networks. No Docker socket |
+| `issuer` | Adds, rotates and removes remote hosts, and issues their one-time enrollment tokens, for the backend alone | none: internal network `issuer` only | the signing keys it needs, the host records and the host registry, and NATS as its own system-account user. No Docker socket |
 | `agent` | The only reader of Docker: logs, stats, events and container metadata | none. It opens no listening port | the Docker socket (only the agent services mount it) and NATS as `agent` |
 | `agent_02` | The `multihost` profile's second agent: `host_02` on the same Docker engine. Never in the default stack | none | as `agent`, with its own identity |
 | `logstore` | VictoriaLogs, the log archive | none: internal network `logstore` only | its volume |

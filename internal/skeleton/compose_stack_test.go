@@ -258,17 +258,19 @@ func webServiceViolations(web composeService, inNetworkHosts []string) []string 
 }
 
 // publishedPortViolations is the whole exposure policy as one exact table (🔶8; spec MVP-M5-I04
-// D13; spec L1-M1-I06 D3): backend never leaves loopback, nats publishes on natsAddr alone, web and
+// D13; spec L1-M1-I06 D3; spec L2-M5-B12 D23): the backend's API port 8080 never leaves loopback, nats and
+// the backend's enrollment listener publish on natsAddr alone, the listener as enrollPort, web and
 // centrifugo share publishAddr, nothing else publishes, and 8222 or a second nats port is caught by
-// exactness. Findings are sorted by service name.
-func publishedPortViolations(services map[string]composeService, publishAddr, natsAddr string) []string {
-	want := map[string]composePort{
+// exactness. Ports are compared in the file's order. Findings are sorted by service name.
+func publishedPortViolations(services map[string]composeService, publishAddr, natsAddr, enrollPort string) []string {
+	want := map[string][]composePort{
 		// follows NATS_PUBLISH_ADDR only (L1_SCOPE §3.1.1, 🔶3); the browser is kept off NATS by
 		// invariants 2 and 10 (no credentials, TLS plus .creds), not by the address (L1-M1-I06 D4)
-		"nats":       {HostIP: natsAddr, Target: 4222, Published: "4222"},
-		"backend":    {HostIP: "127.0.0.1", Target: 8080, Published: "8080"},
-		"centrifugo": {HostIP: publishAddr, Target: 8000, Published: "8000"},
-		"web":        {HostIP: publishAddr, Target: 3000, Published: "3000"}, // one shared host IP with centrifugo
+		"nats": {{HostIP: natsAddr, Target: 4222, Published: "4222"}},
+		"backend": {{HostIP: "127.0.0.1", Target: 8080, Published: "8080"}, // the API
+			{HostIP: natsAddr, Target: 8443, Published: enrollPort}}, // the enrollment listener (L2_SCOPE §3.1.5)
+		"centrifugo": {{HostIP: publishAddr, Target: 8000, Published: "8000"}},
+		"web":        {{HostIP: publishAddr, Target: 3000, Published: "3000"}}, // one shared host IP with centrifugo
 	}
 	names := slices.Collect(maps.Keys(services))
 	for name := range want {
@@ -280,14 +282,14 @@ func publishedPortViolations(services map[string]composeService, publishAddr, na
 	var found []string
 	for _, name := range names {
 		svc, present := services[name]
-		port, policed := want[name]
+		ports, policed := want[name]
 		switch {
 		case policed && !present:
 			found = append(found, name+" is missing")
-		case policed && !slices.Equal(svc.Ports, []composePort{port}):
-			found = append(found, fmt.Sprintf("%s ports %+v, want exactly [%+v] (🔶8)", name, svc.Ports, port))
+		case policed && !slices.Equal(svc.Ports, ports):
+			found = append(found, fmt.Sprintf("%s ports %+v, want exactly %+v (🔶8, L2 🔶19)", name, svc.Ports, ports))
 		case !policed && len(svc.Ports) != 0:
-			found = append(found, fmt.Sprintf("%s publishes %+v; only nats, backend, centrifugo and web publish (🔶8)", name, svc.Ports))
+			found = append(found, fmt.Sprintf("%s publishes %+v; only nats, backend (its API and its enrollment listener), centrifugo and web publish (🔶8)", name, svc.Ports))
 		}
 	}
 	return found
@@ -357,7 +359,8 @@ var envExamplePinned = []string{"PUBLISH_ADDR", "NATS_PUBLISH_ADDR", "DASHBOARD_
 	"METRICS_ROLLUP_MAX_DISK", "OBS_METRICS_MAX_AGE", "SRE_AGENT_CPUS", "SRE_AGENT_MEMORY_LIMIT", // L2-M3-I02 D19
 	"SRE_AGENT_ADDR",                                          // L2-M3-W04 D20: commented in .env.example, so the render is off whatever the shell says
 	"STACK_VERSION",                                           // L2-M4-I05: commented in .env.example, so the render stamps dev whatever the shell says
-	"ENROLLMENT_TOKEN_TTL", "ISSUER_HTTP_ADDR", "ISSUER_USER"} // L2-M5-B11 §6.8
+	"ENROLLMENT_TOKEN_TTL", "ISSUER_HTTP_ADDR", "ISSUER_USER", // L2-M5-B11 §6.8
+	"ENROLLMENT_PUBLISH_PORT"} // L2-M5-B12 §6.6
 
 // composeModel renders the compose file with every profile enabled and each credential
 // forced to a sentinel through the process env, which beats --env-file (spec §7 gotcha 2).
@@ -1522,10 +1525,10 @@ func TestComposeStackContract(t *testing.T) {
 		}
 	})
 
-	// T8 (MVP-M5-I04 AC1, AC4; L1-M1-I06 D11): with .env.example as written, exactly today's four
+	// T8 (MVP-M5-I04 AC1, AC4; L1-M1-I06 D11): with .env.example as written, exactly today's five
 	// loopback ports, the loopback browser URL, and an origin list that still covers config.json's.
 	t.Run("published_ports_follow_the_exposure_policy", func(t *testing.T) {
-		for _, finding := range slices.Concat(publishedPortViolations(services, "127.0.0.1", "127.0.0.1"),
+		for _, finding := range slices.Concat(publishedPortViolations(services, "127.0.0.1", "127.0.0.1", "8443"),
 			browserAddressViolations(services, "127.0.0.1", centrifugoFileOrigins(t))) {
 			t.Error(finding)
 		}
@@ -1603,8 +1606,9 @@ func TestComposeStackContract(t *testing.T) {
 			"nats":     {"nats/operator.conf", "pki/server.crt", "pki/server.key"},
 			"agent":    {"creds/agent-host_01.creds", "pki/ca.crt"},
 			"agent_02": {"creds/agent-host_02.creds", "pki/ca.crt"}, // L1-M1-I07 T3
-			"backend": {"creds/backend.creds", "pki/ca.crt", "registry", "secrets/issuer_shared_secret", "secrets/logstore_delete_key",
-				"secrets/logstore_password", "secrets/metricstore_delete_key", "secrets/metricstore_password"}, // L1-M9-B26, B28; L2-M2-B05 E5; L2-M5-B11
+			"backend": {"creds/backend.creds", "pki/ca.crt", "pki/enroll.crt", "pki/enroll.key", "pki/server.crt", "registry",
+				"secrets/issuer_shared_secret", "secrets/logstore_delete_key", "secrets/logstore_password",
+				"secrets/metricstore_delete_key", "secrets/metricstore_password"}, // L1-M9-B26, B28; L2-M2-B05 E5; L2-M5-B11, B12
 			"archiver":           {"creds/archiver.creds", "pki/ca.crt", "secrets/logstore_password"},                                                // L1-M8-I12 §6.5
 			"logstore":           {"secrets/logstore_delete_key", "secrets/logstore_password"},                                                       // L1-M9-B28 D4
 			"metricstore":        {"secrets/metricstore_delete_key", "secrets/metricstore_password"},                                                 // L2-M1-I01 D9
@@ -1687,7 +1691,8 @@ func stateBinds(svc composeService, base string) []string {
 // backend (L1-M9-B26), and the store's delete key to logstore and backend only (L1-M9-B28 D4); the
 // metric stores' password and delete key to metricstore, metricstore_rollup, metrics-writer and
 // backend only, and metrics-writer.creds to metrics-writer only (L2-M1-I01 D9); the issuer's shared
-// secret to backend and issuer only. The service issuer alone has two exceptions (L2-M5-B11 D12): shared/,
+// secret to backend and issuer only; the enrollment listener's certificate and key to backend only, which also
+// gets the public server.crt, while server.key stays nats' alone (L2-M5-B12 §6.6). The service issuer alone has two exceptions (L2-M5-B11 D12): shared/,
 // nats/ and registry/ are its directories and writable, since it changes them, while issuer/ and its single
 // files, operator/agent-signer.nk among them, stay read-only; and its NATS credential is issuer/system.creds,
 // so it may bind no creds/ path. provisioner.creds, operator/, operator.nk, ca.key and every other directory
@@ -1705,7 +1710,8 @@ func stateMountViolations(services map[string]composeService, base string) []str
 		}
 		_, client := svc.Environment["NATS_URL"]
 		allowed := map[string]bool{
-			"pki/ca.crt": client, "pki/server.crt": name == "nats", "pki/server.key": name == "nats",
+			"pki/ca.crt": client, "pki/server.crt": name == "nats" || name == "backend", "pki/server.key": name == "nats",
+			"pki/enroll.crt": name == "backend", "pki/enroll.key": name == "backend", // L2-M5-B12 §6.6
 			"nats/operator.conf": name == "nats", "creds/backend.creds": name == "backend", "registry": name == "backend",
 			"creds/archiver.creds":        name == "archiver",                                            // L1-M8-I12 §6.5 (I11 H3)
 			"secrets/logstore_password":   name == "logstore" || name == "archiver" || name == "backend", // D4, D5; L1-M9-B26
@@ -1829,6 +1835,16 @@ func TestStateMountViolationsFires(t *testing.T) {
 			a := s["agent"]
 			a.Volumes[1] = bind("creds/agent-host_02.creds", "/a.creds")
 			s["agent"] = a
+		}},
+		{"agent_binds_the_enrollment_key", "agent", "<state>/pki/enroll.key", func(s map[string]composeService) {
+			a := s["agent"]
+			a.Volumes = append(a.Volumes, bind("pki/enroll.key", "/x"))
+			s["agent"] = a
+		}},
+		{"backend_binds_the_nats_server_key", "backend", "<state>/pki/server.key", func(s map[string]composeService) {
+			b := s["backend"]
+			b.Volumes = append(b.Volumes, bind("pki/server.key", "/x"))
+			s["backend"] = b
 		}},
 		{"provisioner_creds_mounted", "backend", "<state>/creds/provisioner.creds", func(s map[string]composeService) {
 			b := s["backend"]
@@ -2053,33 +2069,40 @@ func TestAgentServiceGuardsFire(t *testing.T) {
 }
 
 // T9 (MVP-M5-I04 AC1, AC2, AC4; L1-M1-I06 AC3): one key is enough. Only PUBLISH_ADDR changes; web
-// and centrifugo move to it with both browser-facing addresses, while nats and backend hold
-// loopback. 192.0.2.10 is TEST-NET-1: `config` renders it without binding it.
+// and centrifugo move to it with both browser-facing addresses, while nats and both ports of
+// the backend hold loopback. 192.0.2.10 is TEST-NET-1: `config` renders it without binding it.
 func TestComposeStackPublishAddrMovesOnlyBrowserFacingPorts(t *testing.T) {
 	services := composeModel(t, "PUBLISH_ADDR="+testNetAddr)
 	web, ok := services["web"]
 	if !ok {
 		t.Fatal("the compose file has no web service")
 	}
-	for _, finding := range slices.Concat(publishedPortViolations(services, testNetAddr, "127.0.0.1"),
+	for _, finding := range slices.Concat(publishedPortViolations(services, testNetAddr, "127.0.0.1", "8443"),
 		browserAddressViolations(services, testNetAddr, centrifugoFileOrigins(t)),
 		webServiceViolations(web, slices.Sorted(maps.Keys(services)))) {
 		t.Error(finding)
 	}
 }
 
-// T11 (L1-M1-I06 AC1, AC3): NATS_PUBLISH_ADDR moves nats alone, and unset or empty keeps it on
-// loopback; 198.51.100.10 is TEST-NET-2, distinct from testNetAddr so crossed keys fail (D12).
+// T11 (L1-M1-I06 AC1, AC3; L2-M5-B12 T11): NATS_PUBLISH_ADDR moves nats and the enrollment listener alone, and
+// unset or empty keeps both on loopback; 198.51.100.10 is TEST-NET-2, distinct from testNetAddr so crossed
+// keys fail (D12). The backend is told the very address and port that are published: a difference would make
+// the page show an address that does not answer.
 func TestComposeStackNATSPublishAddr(t *testing.T) {
-	for _, tc := range []struct{ name, value, want string }{
-		{"set_moves_only_nats", testNetNATSAddr, testNetNATSAddr},
-		{"empty_is_loopback", "", "127.0.0.1"}, // a missing `:-` renders host_ip "": every interface
+	for _, tc := range []struct{ name, addr, port, wantAddr, wantPort string }{
+		{"set_moves_nats_and_the_enrollment_port", testNetNATSAddr, "9443", testNetNATSAddr, "9443"},
+		{"empty_is_loopback", "", "", "127.0.0.1", "8443"}, // a missing `:-` renders host_ip "": every interface
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			services := composeModel(t, "NATS_PUBLISH_ADDR="+tc.value)
-			for _, finding := range slices.Concat(publishedPortViolations(services, "127.0.0.1", tc.want),
+			services := composeModel(t, "NATS_PUBLISH_ADDR="+tc.addr, "ENROLLMENT_PUBLISH_PORT="+tc.port)
+			for _, finding := range slices.Concat(publishedPortViolations(services, "127.0.0.1", tc.wantAddr, tc.wantPort),
 				browserAddressViolations(services, "127.0.0.1", centrifugoFileOrigins(t))) {
 				t.Error(finding)
+			}
+			for key, want := range map[string]string{"NATS_PUBLISH_ADDR": tc.wantAddr, "ENROLLMENT_PUBLISH_PORT": tc.wantPort, "ENROLLMENT_ADDR": ":8443"} {
+				if got := services["backend"].Environment[key]; got == nil || *got != want {
+					t.Errorf("the backend's %s differs from the published entry's %s", key, want)
+				}
 			}
 		})
 	}
@@ -2117,7 +2140,7 @@ func validStack(publishAddr, natsAddr string) map[string]composeService {
 	web.DependsOn = map[string]composeDependency{"backend": {Condition: "service_healthy"}}
 	centrifugo.Ports = port(publishAddr, 8000)
 	nats.Ports = port(natsAddr, 4222)
-	backend.Ports = port("127.0.0.1", 8080)
+	backend.Ports = append(port("127.0.0.1", 8080), port(natsAddr, 8443)...)
 	return map[string]composeService{"web": web, "centrifugo": centrifugo, "nats": nats, "backend": backend, "agent": {}}
 }
 
@@ -2136,6 +2159,12 @@ func TestPublishedPortViolations(t *testing.T) {
 		{name: "backend_following_publish_addr_is_a_finding", want: "backend", mutate: func(stack map[string]composeService) {
 			stack["backend"].Ports[0].HostIP = testNetAddr
 		}},
+		{name: "enrollment_port_following_publish_addr", want: "backend", mutate: func(stack map[string]composeService) {
+			stack["backend"].Ports[1].HostIP = testNetAddr
+		}},
+		{name: "api_port_on_the_nats_address", want: "backend", mutate: func(stack map[string]composeService) {
+			stack["backend"].Ports[0].HostIP = testNetNATSAddr // remote hosts need the listener, never the API
+		}},
 		{name: "centrifugo_split_from_web_is_a_finding", want: "centrifugo", mutate: func(stack map[string]composeService) {
 			stack["centrifugo"].Ports[0].HostIP = "127.0.0.1"
 		}},
@@ -2151,7 +2180,7 @@ func TestPublishedPortViolations(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			stack := validStack(testNetAddr, testNetNATSAddr)
 			tc.mutate(stack)
-			got := publishedPortViolations(stack, testNetAddr, testNetNATSAddr)
+			got := publishedPortViolations(stack, testNetAddr, testNetNATSAddr, "8443")
 			if tc.want == "" && len(got) != 0 {
 				t.Errorf("the policy shape has findings %q", got)
 			}

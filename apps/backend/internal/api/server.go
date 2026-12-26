@@ -17,8 +17,10 @@ import (
 	"github.com/asadawan01/frondro/apps/backend/internal/api/realtime"
 	"github.com/asadawan01/frondro/apps/backend/internal/auth"
 	"github.com/asadawan01/frondro/apps/backend/internal/authz"
+	"github.com/asadawan01/frondro/apps/backend/internal/enrollment"
 	"github.com/asadawan01/frondro/apps/backend/internal/history"
 	"github.com/asadawan01/frondro/apps/backend/internal/hosts"
+	"github.com/asadawan01/frondro/apps/backend/internal/issuer"
 	"github.com/asadawan01/frondro/apps/backend/internal/logstore"
 	"github.com/asadawan01/frondro/apps/backend/internal/metricstore"
 	"github.com/asadawan01/frondro/apps/backend/internal/persistence"
@@ -90,6 +92,11 @@ type Deps struct {
 	// MetricsStatus feeds the admin Metrics status card's route (spec L2-M2-B05 D7). It reads Hosts
 	// and AgentRecords above too.
 	MetricsStatus *MetricsStatusSources // nil, or a nil field → GET /api/v1/admin/metrics/status 500
+	// Issuer and Enrollment serve the admin host routes: the client of the issuer service, and what a remote
+	// host needs to know about this server (spec L2-M5-B12 §5). Either nil → those eight routes answer 503
+	// host_management_off.
+	Issuer     *issuer.Client
+	Enrollment *enrollment.Central
 }
 
 // NewServer returns an http.Server with every timeout and the header limit set (gosec G112).

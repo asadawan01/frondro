@@ -43,8 +43,8 @@
 // start either (spec L2-M2-B05 §6.14).
 //
 // Exit codes: 0 after SIGINT/SIGTERM; 1 for a runtime failure (requester id, auth setup,
-// persistence read, NATS connect, request client setup, history service setup, metrics reader setup, demand manager setup or start, logs
-// consumer start, stats subscriber setup or start, heartbeat consumer setup or start, events consumer setup or start, reconciler setup, HTTP listen, offline gate setup, registry reload setup, reconciler start, registry reload start, HTTP serve, a permanent NATS close); 2 for a bootstrap, configuration (LOGSTORE_* and METRICSTORE_*, their secret files and the metric writer keys included), persistence file or usage error. A NATS outage or a permissions violation never exits: readiness reports it (D10).
+// persistence read, enrollment listen, NATS connect, request client setup, history service setup, metrics reader setup, demand manager setup or start, logs
+// consumer start, stats subscriber setup or start, heartbeat consumer setup or start, events consumer setup or start, reconciler setup, HTTP listen, offline gate setup, registry reload setup, reconciler start, registry reload start, HTTP serve, a permanent NATS close); 2 for a bootstrap, configuration (LOGSTORE_* and METRICSTORE_*, their secret files and the metric writer keys included; with ISSUER_URL set, the issuer's and the enrollment listener's settings), persistence file or usage error. A NATS outage or a permissions violation never exits: readiness reports it (D10).
 // L1-M1-B01: an unreadable NATS_TLS_CA or NATS_CREDS_FILE is a configuration error, exit 2; a
 // NATS server refused at TLS (wrong server identity, or no TLS offered) exits 1, at startup
 // through the logs consumer start and otherwise on Fatal (spec L1-M1-B01 D5).
@@ -61,6 +61,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -75,6 +76,7 @@ import (
 	"github.com/asadawan01/frondro/apps/backend/internal/demand"
 	"github.com/asadawan01/frondro/apps/backend/internal/history"
 	"github.com/asadawan01/frondro/apps/backend/internal/hosts"
+	"github.com/asadawan01/frondro/apps/backend/internal/issuer"
 	"github.com/asadawan01/frondro/apps/backend/internal/jetstream"
 	"github.com/asadawan01/frondro/apps/backend/internal/logstore"
 	"github.com/asadawan01/frondro/apps/backend/internal/metricstore"
@@ -217,7 +219,29 @@ func run(ctx context.Context, args []string, getenv func(string) string, stderr 
 	if cfg.MCPEnabled {
 		log.Info("mcp endpoint enabled")
 	}
-	log.Info("host management", slog.Bool("configured", cfg.IssuerURL != "")) // never contacted at start (spec L2-M5-B11 D14)
+	// Host management is on when ISSUER_URL is set; the issuer itself is never contacted at start (spec
+	// L2-M5-B11 D14). The enrollment listener is bound here, before anything that has to be stopped again, and
+	// served beside the API below; connections made in between wait (spec L2-M5-B12 D28).
+	var issuerClient *issuer.Client
+	var enrollLn net.Listener
+	if cfg.Enrollment == nil {
+		log.Info("host management", slog.Bool("configured", false))
+	} else {
+		log.Info("host management", slog.Bool("configured", true), slog.Any("enrollment", *cfg.Enrollment))
+		if time.Now().After(cfg.Enrollment.NotAfter) { // hosts know the listener by its pin alone (D25)
+			log.Warn("the enrollment certificate has expired; the next make up renews it", slog.Time("not_after", cfg.Enrollment.NotAfter))
+		}
+		if issuerClient, err = issuer.New(cfg.IssuerURL, cfg.IssuerSecret); err != nil {
+			log.Error("issuer client setup failed", slog.Any("error", err))
+			return 1
+		}
+		if enrollLn, err = (&net.ListenConfig{}).Listen(ctx, "tcp", cfg.EnrollmentAddr); err != nil {
+			log.Error("enrollment listen failed", slog.Any("error", err))
+			return 1
+		}
+		defer func() { _ = enrollLn.Close() }()
+		log.Info("enrollment listening", slog.String("addr", enrollLn.Addr().String()))
+	}
 	realtimeTokens, err := realtime.New(realtime.Config{Secret: []byte(cfg.CentrifugoTokenSecret)})
 	if err != nil {
 		log.Error("realtime token minter setup failed", slog.Any("error", err))
@@ -834,9 +858,16 @@ func run(ctx context.Context, args []string, getenv func(string) string, stderr 
 			Writer:        metricstore.NewWriterProbe(metricsHistoryCfg.WriterURL).Status,
 			AuthRetries:   func() (uint64, uint64) { return metricsClient.AuthRetries(), metricsDeleter.AuthRetries() },
 			RollupMaxDisk: metricsHistoryCfg.RollupMaxDisk},
+		// The admin host routes over the issuer service; both nil when host management is off (spec
+		// L2-M5-B12 §6.1).
+		Issuer: issuerClient, Enrollment: cfg.Enrollment,
 	}))
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- srv.Serve(ln) }()
+	stopEnrollment := func(context.Context) {}
+	if enrollLn != nil {
+		stopEnrollment = serveEnrollment(enrollLn, api.EnrollDeps{Logger: log, Issuer: issuerClient, Enrollment: cfg.Enrollment})
+	}
 
 	code, served := 0, false
 	select {
@@ -851,11 +882,15 @@ func run(ctx context.Context, args []string, getenv func(string) string, stderr 
 	}
 
 	// Serve returns as soon as Shutdown starts, so wait for Shutdown itself (spec N10).
+	// The enrollment listener stops at the same time, under the same limit (spec L2-M5-B12 §6.6).
 	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), api.ShutdownTimeout)
+	var enrollment sync.WaitGroup
+	enrollment.Go(func() { stopEnrollment(sctx) })
 	if err := srv.Shutdown(sctx); err != nil {
 		log.Warn("http shutdown incomplete", slog.Any("error", err))
 		_ = srv.Close()
 	}
+	enrollment.Wait()
 	cancel()
 	if !served {
 		if err := <-serveErr; err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -889,6 +924,27 @@ func run(ctx context.Context, args []string, getenv func(string) string, stderr 
 	closeNATS()
 	log.Info("backend stopped", slog.Int("exit_code", code))
 	return code
+}
+
+// serveEnrollment serves the enrollment listener on ln until the returned function stops it, within ctx. A
+// listener that fails earlier is one Error line: the dashboard goes on without it (spec L2-M5-B12 D11).
+func serveEnrollment(ln net.Listener, d api.EnrollDeps) (stop func(ctx context.Context)) {
+	srv := api.NewEnrollServer(api.NewEnrollHandler(d), d.Enrollment, d.Logger)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		err := srv.ServeTLS(api.LimitConnections(ln, api.EnrollMaxConnections), "", "")
+		if !errors.Is(err, http.ErrServerClosed) {
+			d.Logger.Error("enrollment serve failed", slog.Any("error", err))
+		}
+	}()
+	return func(ctx context.Context) {
+		if err := srv.Shutdown(ctx); err != nil {
+			d.Logger.Warn("enrollment shutdown incomplete", slog.Any("error", err))
+			_ = srv.Close()
+		}
+		<-done
+	}
 }
 
 // initHostSeries creates each registered host's per-host counter series at 0, so the first

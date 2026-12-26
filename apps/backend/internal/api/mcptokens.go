@@ -221,21 +221,25 @@ func (h *mcpTokenHandlers) fail(w http.ResponseWriter, r *http.Request, err erro
 // strict value within MaxMCPTokenBodyBytes and nothing after it (400). It writes the refusal
 // itself. A decode error quotes caller input, so it is never logged or returned.
 func decodeMCPTokenBody(w http.ResponseWriter, r *http.Request, v any) bool {
-	if mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mediaType != "application/json" {
-		writeError(w, http.StatusUnsupportedMediaType, codeUnsupportedMediaType)
-		return false
-	}
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, MaxMCPTokenBodyBytes))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(v); err != nil {
-		writeError(w, http.StatusBadRequest, codeBadRequest)
-		return false
-	}
-	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
-		writeError(w, http.StatusBadRequest, codeBadRequest)
+	if status, code := readJSONBody(w, r, MaxMCPTokenBodyBytes, v); code != "" {
+		writeError(w, status, code)
 		return false
 	}
 	return true
+}
+
+// readJSONBody reads one strict JSON value of at most limit bytes into v. On a refusal it returns the status
+// and the code and writes nothing; code is "" on success.
+func readJSONBody(w http.ResponseWriter, r *http.Request, limit int64, v any) (status int, code string) {
+	if mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mediaType != "application/json" {
+		return http.StatusUnsupportedMediaType, codeUnsupportedMediaType
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
+	dec.DisallowUnknownFields()
+	if dec.Decode(v) != nil || !errors.Is(dec.Decode(&struct{}{}), io.EOF) {
+		return http.StatusBadRequest, codeBadRequest
+	}
+	return 0, ""
 }
 
 // parseExpiry accepts whatever time.Parse(time.RFC3339, …) accepts — Z or an offset, fractional
