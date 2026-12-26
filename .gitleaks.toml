@@ -1,0 +1,22 @@
+# gitleaks reads this file by itself, in CI and locally. It keeps every default rule and allows two values that
+# are made up for tests and open nothing. Each is allowed in its own test file only; anywhere else it is a finding.
+# For a new made-up value, prefer a `gitleaks:allow` comment on its line. Use this file when the line is already
+# in the history, where a later comment does not reach it.
+#
+# Paths start with (^|/) because `gitleaks dir` compares them with the full path when it is given one.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "the made-up shared secret of the issuer's tests"
+condition = "AND"
+regexTarget = "match"
+paths = ['''(^|/)apps/backend/internal/issuer/server/helpers_test\.go$''']
+regexes = ['''00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff''']
+
+[[allowlists]]
+description = "the made-up shared secret of the backend's start-up tests"
+condition = "AND"
+regexTarget = "match"
+paths = ['''(^|/)apps/backend/cmd/server/main_test\.go$''']
+regexes = ['''a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90''']
