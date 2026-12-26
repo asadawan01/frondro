@@ -1,8 +1,6 @@
 import { AgentsPage } from "@/features/admin/AgentsPage";
-import { requireRoadmap } from "@/lib/roadmap";
 
-/** Roadmap (`MVP_SCOPE.md` §4.1): with the switch off this URL does not resolve at all. */
+/** Promoted out of the roadmap switch by `L2-M5-W23` (L2 🔶19). The API judges the admin role; the page only says so. */
 export default function AgentsPageRoute(): React.JSX.Element {
-  requireRoadmap();
   return <AgentsPage />;
 }

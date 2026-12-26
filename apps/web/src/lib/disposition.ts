@@ -40,8 +40,9 @@ export const DISPOSITION: Readonly<Record<string, Disposition>> = {
   // L2 🔶10 (choices 1 and 2): the SRE agent chat, over `L2-M3-W04`'s routes; not found while `SRE_AGENT_ADDR` is blank.
   "/sre": { kind: "wired", owner: "L2-M3-W05" },
   "/sre/[conversationId]": { kind: "wired", owner: "L2-M3-W05" },
+  // Promoted in L2 (🔶19): the live host list, Add Host, New token, Cancel and Edit, for admins.
+  "/admin/hosts": { kind: "wired", owner: "L2-M5-W23" },
   "/combined": { kind: "roadmap", owner: null },
-  "/admin/hosts": { kind: "roadmap", owner: null },
   "/admin/users": { kind: "roadmap", owner: null },
   "/admin/audit": { kind: "roadmap", owner: null },
   "/admin/health": { kind: "roadmap", owner: null },
@@ -142,12 +143,16 @@ export const DISPOSITION: Readonly<Record<string, Disposition>> = {
   "features/overview/OverviewPage.tsx": { kind: "wired", owner: "L1-M4-W03" },
   // 🔶22 choice 6c: wired to the two search relays, no mock import.
   "features/history/HistoryPage.tsx": { kind: "wired", owner: "L1-M9-W22" },
+  // Promoted with its route (L2 🔶19, `L2-M5-W23`): the admin host relays and the fleet provider, no `src/mock` import.
+  "features/admin/AgentsPage.tsx": { kind: "wired", owner: "L2-M5-W23" },
+  "features/admin/EnrollSheet.tsx": { kind: "wired", owner: "L2-M5-W23" },
+  "features/admin/hostRows.ts": { kind: "wired", owner: "L2-M5-W23" },
+  "features/admin/useFirstHeartbeat.ts": { kind: "wired", owner: "L2-M5-W23" },
   // D8: gated today, flipped by the owner named here.
   "features/events/EventsPage.tsx": { kind: "roadmap", owner: "MVP-M4-W11" },
   // Deferred outright by MVP_SCOPE.md §4.
   "features/containers/TerminalTab.tsx": { kind: "roadmap", owner: null },
   "features/logs/CombinedLogsPage.tsx": { kind: "roadmap", owner: null },
-  "features/admin/AgentsPage.tsx": { kind: "roadmap", owner: null },
   "features/admin/UsersPage.tsx": { kind: "roadmap", owner: null },
   "features/admin/AuditPage.tsx": { kind: "roadmap", owner: null },
   "features/admin/HealthPage.tsx": { kind: "roadmap", owner: null },

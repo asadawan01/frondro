@@ -363,22 +363,23 @@ describe("the drill-down sidebar", () => {
 });
 
 describe("the sidebar for an admin", () => {
-  // W15-S1 (AC1; D5, D15) — the `/me` role now reaches `can()`, and the Administration entries stay
-  // roadmap surfaces: with the switch off an admin sees none of them, and with it on all four appear,
-  // which proves the role arrived. Quick Open's `can("admin")` site is W03-Q1's.
-  it("W15-S1 — an admin from /me reaches no /admin/* entry with the switch off, and all four with it on", () => {
-    const admin = meFromResponse({ version: 1, user: { username: "root", role: "admin" } });
-
-    const off = mount(HOSTS, admin);
-    expect(off.queryByText("Administration")).toBeNull();
-    expect(off.container.querySelectorAll('a[href^="/admin/"]')).toHaveLength(0);
-    off.unmount();
-
-    vi.stubEnv("NEXT_PUBLIC_ROADMAP_UI", "on");
-    const on = mount(HOSTS, admin);
-    expect(on.queryByText("Administration")).not.toBeNull();
-    const hrefs = [...on.container.querySelectorAll('a[href^="/admin/"]')].map((a) => a.getAttribute("href"));
-    expect(hrefs).toEqual(["/admin/hosts", "/admin/users", "/admin/audit", "/admin/health"]);
+  // W15-S1 (AC1; D5, D15; `L2-M5-W23` D28) — the `/me` role reaches `can()`: an admin sees the
+  // Administration heading and the wired Hosts & Agents with the switch off, the three roadmap pages
+  // only with it on, and a viewer none of it either way. Quick Open's `can("admin")` site is W03-Q1's.
+  it("W15-S1 — an admin from /me sees Hosts & Agents with the switch off and all four with it on; a viewer sees none", () => {
+    const rows: [role: string, roadmap: string, heading: boolean, hrefs: string[]][] = [
+      ["admin", "off", true, ["/admin/hosts"]],
+      ["admin", "on", true, ["/admin/hosts", "/admin/users", "/admin/audit", "/admin/health"]],
+      ["viewer", "off", false, []],
+      ["viewer", "on", false, []],
+    ];
+    for (const [role, roadmap, heading, hrefs] of rows) {
+      vi.stubEnv("NEXT_PUBLIC_ROADMAP_UI", roadmap);
+      const view = mount(HOSTS, meFromResponse({ version: 1, user: { username: "root", role } }));
+      expect(view.queryByText("Administration") !== null, `${role}, switch ${roadmap}`).toBe(heading);
+      expect([...view.container.querySelectorAll('a[href^="/admin/"]')].map((a) => a.getAttribute("href")), `${role}, switch ${roadmap}`).toEqual(hrefs);
+      view.unmount();
+    }
   });
 });
 

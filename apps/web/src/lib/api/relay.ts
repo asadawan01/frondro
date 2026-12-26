@@ -1,6 +1,7 @@
 /**
  * The admin relays' shared guard and pipe (`L1-M7-W15`, 🔶21 (1a)): `app/api/admin/mcp-tokens`
- * and `…/[tokenId]`. Server-only: it imports `backend.ts`, so a Client Component never imports it.
+ * and `…/[tokenId]`, the history delete, and the four relays of `app/api/admin/hosts` that take a
+ * change (`L2-M5-W23`). Server-only: it imports `backend.ts`, so a Client Component never imports it.
  *
  * A relay is a pipe, never a second judge (D-135): the backend checks the session, the admin role,
  * the media type and its own 4 KiB body limit, and every one of those answers passes through. The
@@ -9,7 +10,7 @@
  * nothing: the 201 carries the token `secret` (design §6.6), and `Origin` is attacker-controlled.
  */
 
-import { backendFetch } from "./backend";
+import { backendFetch, REQUEST_TIMEOUT_MS } from "./backend";
 import { ErrorCode, RESPONSE_VERSION } from "./types";
 
 /** D7: invariant 5's bound on the inbound body, 16× the backend's own 4 KiB, which stays the judge. */
@@ -106,16 +107,17 @@ export async function readBounded(request: Request, limit: number): Promise<Uint
  * One mutating admin call (D16): origin check → body bound → upstream. The upstream request is
  * built fresh — the cookie (through `backendFetch`) and, for `POST` and `PATCH`, `Content-Type`
  * exactly as received, never defaulted (D6), so the backend's 415 stays reachable. The body goes
- * up as bytes, which `fetch` labels with no type of its own. `DELETE` sends no body.
+ * up as bytes, which `fetch` labels with no type of its own. `DELETE` sends no body. `timeoutMs`
+ * bounds the upstream call; the host relays pass a longer one (`L2-M5-W23` D8).
  */
-export async function relayMutation(request: Request, path: string, method: "POST" | "PATCH" | "DELETE"): Promise<Response> {
+export async function relayMutation(request: Request, path: string, method: "POST" | "PATCH" | "DELETE", timeoutMs: number = REQUEST_TIMEOUT_MS): Promise<Response> {
   const refusal = crossOriginRefusal(request);
   if (refusal !== null) {
     return refusal;
   }
   const cookie = request.headers.get("cookie");
   if (method === "DELETE") {
-    return backendFetch(path, { method }, cookie);
+    return backendFetch(path, { method }, cookie, timeoutMs);
   }
 
   const body = await readBounded(request, ADMIN_RELAY_MAX_BODY_BYTES);
@@ -127,5 +129,5 @@ export async function relayMutation(request: Request, path: string, method: "POS
   if (contentType !== null) {
     headers.set("content-type", contentType);
   }
-  return backendFetch(path, { method, headers, body }, cookie);
+  return backendFetch(path, { method, headers, body }, cookie, timeoutMs);
 }

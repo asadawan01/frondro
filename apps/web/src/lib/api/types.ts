@@ -43,6 +43,10 @@ export const ErrorCode = {
   // The metrics history's own codes (`L2-M2-B05` D9/D25, §6.10), each a distinct outcome in `statsHistory.ts` (`L2-M2-W01` D15).
   MetricsDisabled: "metrics_disabled",
   MetricsUnavailable: "metrics_unavailable",
+  // The admin host API's own codes the page branches on (`L2-M5-B12`); every other one shows its `message` (`L2-M5-W23` D22).
+  NotFound: "not_found",
+  NotPending: "not_pending",
+  OutcomeUnknown: "outcome_unknown",
 } as const;
 
 /** The two `hostStatus` values a `503 host_unavailable` carries (`api/errors.go:31-39`, `L1-M2-B07` D7). */
@@ -166,6 +170,35 @@ export type McpTokenCreated = { version: number; token: McpToken; secret: string
 
 /** `PATCH /api/admin/mcp-tokens/{id}` 200. */
 export type McpTokenUpdated = { version: number; token: McpToken };
+
+// The admin host API (`api/adminhosts.go`, `L2-M5-B12`), narrowed in `adminHosts.ts` (`L2-M5-W23` §6.3).
+/** The issuer's states (`issuer/issuer.go`); a host has exactly one. */
+export type AdminHostState = "pending" | "active" | "rotation_waiting" | "rotation_interrupted" | "removal_interrupted" | "needs_cli";
+/** What the issuer allows for a host now. It is the only judge of that (D-400). */
+export type AdminHostAction = "edit" | "new_token" | "restart_rotation" | "cancel_token" | "cancel" | "finish" | "remove";
+export type AdminHostProtection = "" | "central_agent" | "multihost_agent" | "last_host";
+export type HostTokenKind = "enroll" | "rotate";
+/** An outstanding token's facts, never its text. */
+export type AdminHostToken = { kind: HostTokenKind; issuedAt: string; expiresAt: string; expired: boolean };
+/** One host of the admin list: its identity and what may be done, with no status, version or last-seen time. */
+export type AdminHost = {
+  hostId: string;
+  name: string;
+  description: string;
+  state: AdminHostState;
+  holdsOwnKey: boolean;
+  protected: AdminHostProtection;
+  identityIssuedAt: string | null;
+  token: AdminHostToken | null;
+  actions: AdminHostAction[];
+  cliHint: string;
+};
+/** Why a new host could not reach central now; `""` = it can. */
+export type EnrollmentProblem = "" | "loopback" | "not_on_certificate";
+/** `GET /api/admin/hosts` 200. */
+export type AdminHostList = { hosts: AdminHost[]; tokenTtlSeconds: number; enrollment: { url: string; pin: string; problem: EnrollmentProblem } };
+/** The two 201 answers' token: the only bodies that ever carry `secret`. */
+export type IssuedToken = { hostId: string; kind: HostTokenKind; secret: string; expiresAt: string };
 
 /**
  * One archived container's record (`api/history.go:315-328` `recordView`, `L1-M9-B26`): a divider's
