@@ -31,7 +31,7 @@ RUN CGO_ENABLED=0 GOTOOLCHAIN=local go build -trimpath -ldflags "-s -w -X main.v
 RUN mkdir -p -m 0700 /out/state/mcp-tokens
 
 # Pinned by digest; refreshing it is a deliberate edit (spec MVP-M1-A01 R12).
-FROM gcr.io/distroless/static-debian13:nonroot@sha256:e2e927ec666bae08560abb3c55d0659eceabb657f56b6782ab500a9fc7f555e3
+FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
 COPY --from=build /out/backend /backend
 COPY --from=build /out/archiver /archiver
 COPY --from=build /out/metrics-writer /metrics-writer
