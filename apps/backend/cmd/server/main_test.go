@@ -3,10 +3,19 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"io"
+	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -33,6 +42,8 @@ import (
 	"github.com/asadawan01/frondro/apps/backend/internal/auth"
 	"github.com/asadawan01/frondro/apps/backend/internal/centrifugo"
 	"github.com/asadawan01/frondro/apps/backend/internal/config"
+	"github.com/asadawan01/frondro/apps/backend/internal/enrollment"
+	"github.com/asadawan01/frondro/apps/backend/internal/issuer"
 	"github.com/asadawan01/frondro/apps/backend/internal/jetstream"
 	"github.com/asadawan01/frondro/apps/backend/internal/logstore"
 	"github.com/asadawan01/frondro/apps/backend/internal/metricstore"
@@ -592,6 +603,9 @@ func TestRunLifecycle(t *testing.T) {
 	if lanesWired != 2 {
 		t.Errorf("%d consumer started lines carry host_lanes 8, lane_depth 64, max_deliver 20 and nak_delay 2s, want both durables'", lanesWired)
 	}
+	if strings.Contains(text, "enrollment listening") {
+		t.Error("the enrollment listener started without ISSUER_URL")
+	}
 	if starting != 1 || loaded != 1 || len(ids) != 1 || !strings.Contains(text, `"msg":"backend stopped"`) {
 		t.Errorf("%d backend starting and %d `persistence loaded` hosts=1 lines, requester ids %v; want exactly one of each and backend stopped\n%s",
 			starting, loaded, ids, text)
@@ -641,6 +655,9 @@ func TestRunExitCodes(t *testing.T) {
 	badHex := hex.EncodeToString(badSum[:])
 	badRecord := tokenFile(`{"version":1,"tokens":[{"id":"x","label":"l","owner":"admin","created_at":"2026-11-01T12:00:00Z",` +
 		`"expires_at":"2026-12-01T12:00:00Z","sha256":"` + badHex + `"}]}`)
+
+	enrollInUse := enrollmentEnv(t, natstest.NewPKI(t))
+	enrollInUse[config.EnvEnrollmentAddr] = bound.Addr().String()
 
 	rows := []struct {
 		name      string
@@ -693,6 +710,8 @@ func TestRunExitCodes(t *testing.T) {
 			2, 2 * time.Second, metricstore.EnvDeleteKeyFile, nil},
 		{"metricstore_raw_retention_invalid", nil, map[string]string{metricstore.EnvRawRetention: "12h"},
 			2, 2 * time.Second, metricstore.EnvRawRetention, []string{"12h"}},
+		// L2-M5-B12 T13 (D11, D28) — a listener that cannot be bound stops the start.
+		{"enrollment_addr_in_use", nil, enrollInUse, 1, 2 * time.Second, "enrollment listen failed", []string{enrollSecret}},
 	}
 	for _, r := range rows {
 		t.Run(r.name, func(t *testing.T) {
@@ -717,6 +736,112 @@ func TestRunExitCodes(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// enrollSecret is the shared secret of a backend whose issuer is away.
+const enrollSecret = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90" //nolint:gosec // G101: made up for the tests
+
+// enrollmentEnv turns host management on, with p as the listener's certificate, an issuer that is not there, and
+// a published address that remote hosts could reach: it is on the certificate this writes for the NATS server.
+func enrollmentEnv(t *testing.T, p natstest.PKI) map[string]string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ln.Close() }()
+	secretFile := filepath.Join(t.TempDir(), "issuer_shared_secret")
+	if err := os.WriteFile(secretFile, []byte(enrollSecret+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	template := &x509.Certificate{SerialNumber: big.NewInt(1), NotAfter: time.Now().Add(time.Hour), IPAddresses: []net.IP{net.IPv4(192, 0, 2, 10)}}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	natsCert := filepath.Join(t.TempDir(), "server.crt")
+	if err := os.WriteFile(natsCert, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return map[string]string{enrollment.EnvPublishAddr: "192.0.2.10", config.EnvIssuerURL: "http://" + ln.Addr().String(), config.EnvIssuerSecretFile: secretFile,
+		config.EnvEnrollmentAddr: "127.0.0.1:0", enrollment.EnvTLSCertFile: p.CertFile, enrollment.EnvTLSKeyFile: p.KeyFile, enrollment.EnvNATSCertFile: natsCert}
+}
+
+// TestRunServesEnrollment (spec L2-M5-B12 T12): with the issuer away the backend starts, is live, and answers on
+// the enrollment listener with the pin it logged; it stops cleanly, and no line holds a secret (AC1, AC4).
+func TestRunServesEnrollment(t *testing.T) {
+	s := startNATS(t, nil, -1, t.TempDir())
+	createStreams(t, s)
+	env := validEnv(t, s, fakeCentrifugo(t).URL)
+	for k, v := range enrollmentEnv(t, s.pki) {
+		env[k] = v
+	}
+	logs := &syncBuffer{}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	codes := make(chan int, 1)
+	go func() { codes <- run(ctx, nil, getenv(env), logs) }()
+	logged := func(msg string) map[string]any {
+		for _, l := range logs.lines(t) {
+			if l["msg"] == msg {
+				return l
+			}
+		}
+		return nil
+	}
+	eventually(t, 15*time.Second, "both listeners logged", logs, func() bool {
+		return logged("http listening") != nil && logged("enrollment listening") != nil
+	})
+	if code := get(fmt.Sprintf("http://%v/health/live", logged("http listening")["addr"])); code != http.StatusOK {
+		t.Errorf("live = %d, want 200", code)
+	}
+	central, _ := logged("host management")["enrollment"].(map[string]any)
+	if central["url"] != "https://192.0.2.10:8443" || central["problem"] != "" || central["not_after"] == nil {
+		t.Errorf("the start line shows %v; want the published address, no problem and the certificate's end", central)
+	}
+
+	addr := fmt.Sprint(logged("enrollment listening")["addr"])
+	peer := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true, //nolint:gosec // G402: the pin replaces the check
+		VerifyConnection: func(c tls.ConnectionState) error {
+			sum := sha256.Sum256(c.PeerCertificates[0].RawSubjectPublicKeyInfo)
+			if pin := "sha256//" + base64.StdEncoding.EncodeToString(sum[:]); pin != central["pin"] {
+				return fmt.Errorf("the pin is %s; want the logged %v", pin, central["pin"])
+			}
+			return nil
+		}}}}
+	token := issuer.NewToken().Reveal()
+	resp, err := peer.Post("https://"+addr+"/api/v1/agents/enroll", "application/json", strings.NewReader(fmt.Sprintf(`{"token":%q,"publicKey":"UABC"}`, token)))
+	if err != nil {
+		t.Fatalf("enroll: %v", err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if want := `{"version":1,"error":"issuer_unavailable","tokenUnused":true}`; resp.StatusCode != http.StatusServiceUnavailable || strings.TrimSpace(string(body)) != want {
+		t.Errorf("enroll: %d %s; want 503 %s", resp.StatusCode, body, want)
+	}
+
+	cancel()
+	select {
+	case code := <-codes:
+		if code != 0 {
+			t.Errorf("run exited %d after cancel, want 0\n%s", code, logs)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatalf("run did not return within 20s of cancel\n%s", logs)
+	}
+	keyPEM, err := os.ReadFile(s.pki.KeyFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, secret := range []string{token, enrollSecret, strings.Split(string(keyPEM), "\n")[1]} {
+		if strings.Contains(logs.String(), secret) {
+			t.Errorf("a log line holds secret #%d", i)
+		}
 	}
 }
 

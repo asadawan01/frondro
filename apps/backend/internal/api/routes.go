@@ -27,8 +27,8 @@ type apiRoute struct {
 
 // protectedRoutes is the only place an /api/ route is declared (spec MVP-M1-B03 D1). A row's
 // pattern decides its guard (scopeOf): {hostId}, {hostId} then {containerId}, or the admin subtree
-// /api/v1/admin, which may carry one {…Id}, or hosts/{hostId}/containers/{containerId} as data the
-// handler validates (spec L1-M9-B28 D1); any other wildcard set makes NewHandler panic (spec
+// /api/v1/admin, which may carry one {…Id}, or hosts/{hostId}, or hosts/{hostId}/containers/{containerId}
+// as data the handler validates (spec L1-M9-B28 D1; spec L2-M5-B12 D10); any other wildcard set makes NewHandler panic (spec
 // L1-M7-B20 D6, D7). Every GET row is the read-only resource surface (spec MVP-M1-B04 §6.1, D9),
 // including the one-shot log tail (spec MVP-M5-B14), the stats window (spec L1-M5-B15) and the four
 // history rows, which read the log store and the archive state, never an agent (spec L1-M9-B26), and
@@ -45,8 +45,9 @@ type apiRoute struct {
 // stores, the metrics state, the writer's /metrics, OBS_METRICS' stream info and the heartbeats;
 // and the admin history-delete rows now also reach the metric tiers and the metrics state (spec
 // L2-M2-B05 §6.11, §6.12), so invariant 3 is intact. The users-count row reads the user store only,
-// never an agent, so invariant 3 is intact (spec L2-M4-W17 D4). A nil collaborator fails at request
-// time, never here.
+// never an agent, so invariant 3 is intact (spec L2-M4-W17 D4). The eight admin host rows call the
+// issuer service, which changes identities and the registry and never reaches an agent, so invariant
+// 3 is intact (spec L2-M5-B12 §6.1). A nil collaborator fails at request time, never here.
 func protectedRoutes(d Deps) []apiRoute {
 	log := d.Logger
 	if log == nil { // NewHandler calls this before newHandler defaults the logger (G4)
@@ -62,6 +63,7 @@ func protectedRoutes(d Deps) []apiRoute {
 	hd := &historyDeleteHandlers{h: hh, deleter: d.HistoryDelete, metrics: d.MetricsHistory, metricsDelete: d.MetricsDelete}
 	mh := &metricsHistoryHandlers{log: log, hosts: d.Hosts, reader: d.MetricsHistory, archive: d.History, now: time.Now}
 	ms := &metricsStatusHandlers{log: log, hosts: d.Hosts, agents: d.AgentRecords, src: d.MetricsStatus, now: time.Now}
+	ah := &adminHostHandlers{log: log, issuer: d.Issuer, central: d.Enrollment}
 	return []apiRoute{
 		{"GET /api/v1/me", http.HandlerFunc(h.me)},
 		{"GET /api/v1/users/count", http.HandlerFunc(h.userCount)},
@@ -87,6 +89,14 @@ func protectedRoutes(d Deps) []apiRoute {
 		{"GET /api/v1/admin/metrics/status", http.HandlerFunc(ms.status)},
 		{"DELETE /api/v1/admin/hosts/{hostId}/containers/{containerId}/logs", http.HandlerFunc(hd.remove)},
 		{"GET /api/v1/admin/hosts/{hostId}/containers/{containerId}/logs", http.HandlerFunc(hd.status)},
+		{"GET /api/v1/admin/hosts", http.HandlerFunc(ah.list)},
+		{"POST /api/v1/admin/hosts", http.HandlerFunc(ah.create)},
+		{"PATCH /api/v1/admin/hosts/{hostId}", http.HandlerFunc(ah.edit)},
+		{"DELETE /api/v1/admin/hosts/{hostId}", http.HandlerFunc(ah.remove)},
+		{"POST /api/v1/admin/hosts/{hostId}/token", http.HandlerFunc(ah.newToken)},
+		{"DELETE /api/v1/admin/hosts/{hostId}/token", http.HandlerFunc(ah.cancelToken)},
+		{"POST /api/v1/admin/hosts/{hostId}/cancel", http.HandlerFunc(ah.cancel)},
+		{"POST /api/v1/admin/hosts/{hostId}/finish", http.HandlerFunc(ah.finish)},
 	}
 }
 
@@ -104,8 +114,9 @@ const (
 const adminPrefix = "/api/v1/admin"
 
 // adminWildcard is the one wildcard an admin pattern may carry; {hostId} and {containerId} are
-// excluded explicitly, so the admin scope never overlaps the view scopes (spec L1-M7-B20 D7). The
-// one exception is adminContainer's shape, whose guard is still adminGuard alone (spec L1-M9-B28 D1).
+// excluded explicitly, so the admin scope never overlaps the view scopes (spec L1-M7-B20 D7). The two
+// exceptions are the exact shapes of adminContainer and adminHost, whose guard is still adminGuard alone
+// (spec L1-M9-B28 D1; spec L2-M5-B12 D10).
 var adminWildcard = regexp.MustCompile(`^\{[a-z][A-Za-z0-9]*Id\}$`)
 
 // scopeOf derives a route's authz scope from its path: the admin subtree, else its wildcards
@@ -137,10 +148,10 @@ func scopeOf(pattern string) (routeScope, error) {
 	}
 	if path == adminPrefix || strings.HasPrefix(path, adminPrefix+"/") {
 		if len(wildcards) == 0 || (len(wildcards) == 1 && adminWildcard.MatchString(wildcards[0]) &&
-			wildcards[0] != "{hostId}" && wildcards[0] != "{containerId}") || adminContainer(segments, wildcards) {
+			wildcards[0] != "{hostId}" && wildcards[0] != "{containerId}") || adminContainer(segments, wildcards) || adminHost(segments, wildcards) {
 			return scopeAdmin, nil
 		}
-		return scopeNone, fmt.Errorf("wildcards %q under %s/: want none, one {…Id} other than {hostId} and {containerId}, or hosts/{hostId}/containers/{containerId}", wildcards, adminPrefix)
+		return scopeNone, fmt.Errorf("wildcards %q under %s/: want none, one {…Id} other than {hostId} and {containerId}, hosts/{hostId} with at most one literal segment after it, or hosts/{hostId}/containers/{containerId}", wildcards, adminPrefix)
 	}
 	switch strings.Join(wildcards, "/") {
 	case "":
@@ -160,6 +171,14 @@ func adminContainer(segments, wildcards []string) bool {
 	return len(segments) >= 7 && segments[3] == "hosts" && segments[4] == "{hostId}" &&
 		segments[5] == "containers" && segments[6] == "{containerId}" &&
 		slices.Equal(wildcards, []string{"{hostId}", "{containerId}"})
+}
+
+// adminHost is the one admin shape that names a host (spec L2-M5-B12 D10): hosts/{hostId} directly under
+// adminPrefix, alone or with exactly one literal segment after it, and no other wildcard. The handler
+// validates the id; the guard is still adminGuard alone.
+func adminHost(segments, wildcards []string) bool {
+	return (len(segments) == 5 || len(segments) == 6 && literal(segments[5])) &&
+		segments[3] == "hosts" && segments[4] == "{hostId}" && len(wildcards) == 1
 }
 
 // literal reports whether a path segment is a non-empty literal.

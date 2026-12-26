@@ -219,8 +219,9 @@ To reach the dashboard from another device on a private network, such as a Tails
    `tailscale ip -4`).
 3. Run `make up`, and browse to `http://<PUBLISH_ADDR>:3000`.
 
-Only `web` (3000) and `centrifugo` (8000) move. `backend` (8080) and `nats` (4222) stay on `127.0.0.1` whatever
-`PUBLISH_ADDR` says; NATS moves only through `NATS_PUBLISH_ADDR`, for remote agents. Before you do this:
+Only `web` (3000) and `centrifugo` (8000) move. The backend's API port (8080) always stays on `127.0.0.1`. `nats`
+(4222) and the enrollment listener for new hosts (8443) stay there too, whatever `PUBLISH_ADDR` says; they move only
+through `NATS_PUBLISH_ADDR`, for remote hosts. Before you do this:
 
 - The network is the trust boundary: anyone on it who has a login reads every container's logs.
 - The bind fails at `make up` if that interface is not up yet.

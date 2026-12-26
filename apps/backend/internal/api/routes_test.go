@@ -305,7 +305,8 @@ func TestUserCountRoute(t *testing.T) {
 }
 
 // T4 — a route's scope comes from its path: the admin subtree (none or one {…Id}, or exactly
-// hosts/{hostId}/containers/{containerId} under it, spec L1-M9-B28 D1, R1), else its wildcards; any
+// hosts/{hostId}/containers/{containerId} under it, spec L1-M9-B28 D1, R1, or hosts/{hostId} with at
+// most one literal segment after it, spec L2-M5-B12 D10), else its wildcards; any
 // other set, a %, or a non-literal first three segments make newHandler panic naming the pattern,
 // so no route can escape the guard and no pattern that can match an admin URL skips the admin
 // check (spec MVP-M1-B03 AC4, D1; spec L1-M7-B20 AC3, D6, D7, D9).
@@ -330,7 +331,14 @@ func TestScopeOf(t *testing.T) {
 		{"PATCH /api/v1/admin/mcp-tokens/{tokenId}", scopeAdmin, true},
 		{"/api/v1/admin/", scopeAdmin, true},
 		{"GET /api/v1/administrators", scopeNone, true},
-		{"GET /api/v1/admin/hosts/{hostId}", scopeNone, false},
+		{"GET /api/v1/admin/hosts/{hostId}", scopeAdmin, true},
+		{"POST /api/v1/admin/hosts/{hostId}/token", scopeAdmin, true},
+		{"GET /api/v1/admin/x/{hostId}", scopeNone, false},
+		{"GET /api/v1/admin/x/hosts/{hostId}", scopeNone, false},
+		{"GET /api/v1/admin/hosts/{containerId}", scopeNone, false},
+		{"GET /api/v1/admin/hosts/{hostId...}", scopeNone, false},
+		{"GET /api/v1/admin/hosts/{hostId}/a/b", scopeNone, false},
+		{"DELETE /api/v1/admin/hosts/{hostId}/tokens/{tokenId}", scopeNone, false},
 		{"GET /api/v1/admin/hosts/{hostId}/containers/{containerId}", scopeAdmin, true},
 		{"DELETE /api/v1/admin/hosts/{hostId}/containers/{containerId}/logs", scopeAdmin, true},
 		{"GET /api/v1/admin/containers/{containerId}/hosts/{hostId}", scopeNone, false},
@@ -354,7 +362,7 @@ func TestScopeOf(t *testing.T) {
 	// One negative control per refusal family: an unknown wildcard, a wildcard outside the admin
 	// prefix, a view wildcard under it, and an escaped admin literal.
 	for _, pattern := range []string{"GET /api/v1/hosts/{host}", "GET /api/v1/tokens/{tokenId}",
-		"GET /api/v1/admin/hosts/{hostId}", "GET /api/v1/%61dmin/x"} {
+		"GET /api/v1/admin/archive/{hostId}", "GET /api/v1/%61dmin/x"} {
 		panicked := func() (msg string) {
 			defer func() { msg = fmt.Sprint(recover()) }()
 			newHandler(Deps{Metrics: http.NotFoundHandler()}, []apiRoute{{pattern, http.NotFoundHandler()}})

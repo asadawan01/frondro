@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/asadawan01/frondro/apps/backend/internal/enrollment"
 	"github.com/asadawan01/frondro/apps/backend/internal/issuer"
 	"github.com/asadawan01/frondro/internal/natstest"
 )
@@ -30,6 +31,8 @@ func TestIssuerIsOptional(t *testing.T) {
 		EnvCentrifugoAPIKey: "api-key", EnvSessionSigningKey: strings.Repeat("k", MinSigningKeyBytes), EnvPersistenceFile: "/etc/p.json",
 		EnvMCPTokenFile: mcpTokenFile, EnvCentrifugoTokenSecret: strings.Repeat("s", MinSigningKeyBytes),
 		EnvCentrifugoProxySecret: strings.Repeat("p", MinCentrifugoProxySecretLen)}
+	listener := newCertFiles(t) // with ISSUER_URL set the listener's three files are required too (spec L2-M5-B12 D11)
+	base[enrollment.EnvTLSCertFile], base[enrollment.EnvTLSKeyFile], base[enrollment.EnvNATSCertFile] = listener.cert, listener.key, listener.cert
 	load := func(url, secretFile string) (Config, error) {
 		base[EnvIssuerURL], base[EnvIssuerSecretFile] = url, secretFile
 		return Load(env(base))

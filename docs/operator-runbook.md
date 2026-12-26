@@ -162,9 +162,13 @@ hostctl pki: server certificate issued (…) (pki/server.crt, expires …): …,
 hostctl pki: nats publish address <central-ipv4>
 ```
 
-4. Allow inbound TCP 4222 on `<central-ipv4>` in the central host's firewall. This is the one inbound
-   port frondro needs, and it is on the central host only. On Docker Desktop for Windows, Windows Defender
-   Firewall may block it.
+4. Allow inbound TCP 4222 on `<central-ipv4>` in the central host's firewall, and TCP 8443
+   (`ENROLLMENT_PUBLISH_PORT`) for enrolling and upgrading hosts. The second one may stay closed at
+   other times. These are the only inbound ports that remote hosts need, and both are on the central host only.
+   On Docker Desktop for Windows, Windows Defender Firewall may block them.
+
+   If another program already has 8443 on that address, `make up` fails with "port is already
+   allocated": set `ENROLLMENT_PUBLISH_PORT` in `.env` to another port, and allow that one instead.
 
 This step restarts the stack once. Adding, removing and rotating a host never restart anything.
 

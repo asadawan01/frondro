@@ -11,7 +11,7 @@ import (
 const ResponseVersion = 1
 
 // Error codes: the only values an error body carries, never error text (spec MVP-M1-B03 §6.1;
-// MVP-M1-B04 D6).
+// MVP-M1-B04 D6). The one exception is hostErrorBody.
 const (
 	codeBadRequest           = "bad_request"
 	codeInvalidCredentials   = "invalid_credentials" //nolint:gosec // G101: an error code, not a credential
@@ -61,6 +61,18 @@ const (
 	codeMetricsDisabled    = "metrics_disabled"
 	codeMetricsUnavailable = "metrics_unavailable"
 	codeInvalidPoints      = "invalid_points"
+	// The admin host routes (spec L2-M5-B12 §6.2), which also pass the issuer's own codes on (D26).
+	codeHostManagementOff = "host_management_off"
+	codeCentralNotSetUp   = "central_not_set_up"
+	codeIssuerUnavailable = "issuer_unavailable"
+	codeOutcomeUnknown    = "outcome_unknown"
+	// The enrollment listener (spec L2-M5-B12 §6.3).
+	codeNotFound         = "not_found"
+	codeMethodNotAllowed = "method_not_allowed"
+	codeRateLimited      = "rate_limited"
+	codeTokenRefused     = "token_refused" //nolint:gosec // G101: an error code, not a credential
+	codeKeyInUse         = "key_in_use"
+	codeInvalidPublicKey = "invalid_public_key"
 )
 
 // The two hostStatus values a host_unavailable 503 carries (spec L1-M2-B07 D7). degraded is a
@@ -91,4 +103,18 @@ func writeHostUnavailable(w http.ResponseWriter, hostID, hostStatus string) {
 	writeJSON(w, http.StatusServiceUnavailable, errorBody{
 		Version: ResponseVersion, Error: codeHostUnavailable, HostID: hostID, HostStatus: hostStatus,
 	})
+}
+
+// hostErrorBody is every error the admin host handlers write themselves: always these four fields. Message is
+// a fixed text of ours or the issuer's, which promises that its texts are safe to show; only admins read it.
+// Changed means that a revocation is saved and that the same call completes it (spec L2-M5-B12 §6.2, D2).
+type hostErrorBody struct {
+	Version int    `json:"version"`
+	Error   string `json:"error"`
+	Message string `json:"message"`
+	Changed bool   `json:"changed"`
+}
+
+func writeHostError(w http.ResponseWriter, status int, code, message string, changed bool) {
+	writeJSON(w, status, hostErrorBody{Version: ResponseVersion, Error: code, Message: message, Changed: changed})
 }

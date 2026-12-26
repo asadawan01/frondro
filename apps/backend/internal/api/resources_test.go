@@ -473,11 +473,13 @@ func TestResourceGuardOrder(t *testing.T) {
 // rows the rest), MVP-M2-B08's token row, L1-M7-B22's four admin token rows, L1-M9-W21's admin archive status row
 // and L1-M9-B28's admin history-delete GET and DELETE: every other method on a row's path is 405 with that path's Allow, and control verbs under
 // a container are 404, with no authz or agent call (spec MVP-M1-B04 AC1, D9; MVP-M2-B08 D7;
-// L1-M7-B22 D12; L1-M9-B28 D2; invariant 3).
+// L1-M7-B22 D12; L1-M9-B28 D2; invariant 3). L2-M5-B12's eight admin host rows reach the issuer service
+// and never an agent.
 func TestNoControlRoutes(t *testing.T) {
 	rf := newResourceFixture(t)
-	want := []string{"DELETE /api/v1/admin/hosts/{hostId}/containers/{containerId}/logs", "DELETE /api/v1/admin/mcp-tokens/{tokenId}",
-		"GET /api/v1/admin/archive/status", "GET /api/v1/admin/hosts/{hostId}/containers/{containerId}/logs", "GET /api/v1/admin/mcp-tokens",
+	want := []string{"DELETE /api/v1/admin/hosts/{hostId}", "DELETE /api/v1/admin/hosts/{hostId}/containers/{containerId}/logs",
+		"DELETE /api/v1/admin/hosts/{hostId}/token", "DELETE /api/v1/admin/mcp-tokens/{tokenId}",
+		"GET /api/v1/admin/archive/status", "GET /api/v1/admin/hosts", "GET /api/v1/admin/hosts/{hostId}/containers/{containerId}/logs", "GET /api/v1/admin/mcp-tokens",
 		"GET /api/v1/admin/metrics/status", "GET /api/v1/hosts", // L2-M2-B05 E4: the metrics status and stats-history rows
 		"GET /api/v1/hosts/{hostId}", "GET /api/v1/hosts/{hostId}/archived-containers", "GET /api/v1/hosts/{hostId}/containers",
 		"GET /api/v1/hosts/{hostId}/containers/{containerId}", "GET /api/v1/hosts/{hostId}/containers/{containerId}/logs",
@@ -486,7 +488,9 @@ func TestNoControlRoutes(t *testing.T) {
 		"GET /api/v1/hosts/{hostId}/containers/{containerId}/stats/window",
 		"GET /api/v1/logs/histogram", "GET /api/v1/logs/search",
 		"GET /api/v1/me", "GET /api/v1/users/count", // L2-M4-W17 D4: the people count
-		"PATCH /api/v1/admin/mcp-tokens/{tokenId}", "POST /api/v1/admin/mcp-tokens", "POST /api/v1/realtime/token"}
+		"PATCH /api/v1/admin/hosts/{hostId}", "PATCH /api/v1/admin/mcp-tokens/{tokenId}",
+		"POST /api/v1/admin/hosts", "POST /api/v1/admin/hosts/{hostId}/cancel", "POST /api/v1/admin/hosts/{hostId}/finish",
+		"POST /api/v1/admin/hosts/{hostId}/token", "POST /api/v1/admin/mcp-tokens", "POST /api/v1/realtime/token"}
 	var patterns []string
 	for _, rt := range protectedRoutes(Deps{}) {
 		patterns = append(patterns, rt.pattern)

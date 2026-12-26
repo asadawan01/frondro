@@ -28,6 +28,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/asadawan01/frondro/apps/backend/internal/enrollment"
 	"github.com/asadawan01/frondro/apps/backend/internal/issuer"
 	"github.com/asadawan01/frondro/packages/logging"
 )
@@ -264,6 +265,15 @@ const (
 	EnvIssuerSecretFile = "ISSUER_SHARED_SECRET_FILE" //nolint:gosec // G101: an env key name, not a credential
 )
 
+// The enrollment listener (L2_SCOPE.md §3.1.5; spec L2-M5-B12 §6.6): the port on which new hosts exchange their
+// token. Its keys are read only when ISSUER_URL is set, and a fault in any of them then stops the start (D11). The
+// package enrollment owns the keys that describe this server to a host; NATS_TLS_CA, AGENT_HEARTBEAT_INTERVAL and
+// LOG_LEVEL are reused.
+const (
+	EnvEnrollmentAddr     = "ENROLLMENT_ADDR"
+	DefaultEnrollmentAddr = ":8443"
+)
+
 // Sentinel errors, each wrapped by the matching Load failure. No error carries a secret value.
 var (
 	ErrInvalidHTTPAddr    = errors.New("config: invalid BACKEND_HTTP_ADDR")
@@ -326,6 +336,7 @@ var (
 
 	ErrInvalidIssuerURL        = errors.New("config: invalid ISSUER_URL")
 	ErrInvalidIssuerSecretFile = errors.New("config: ISSUER_SHARED_SECRET_FILE does not name the issuer's shared secret")
+	ErrInvalidEnrollment       = errors.New("config: invalid enrollment listener settings")
 )
 
 // EnvPersistenceFile names the users and host-registry file, required with no default; whether
@@ -359,6 +370,8 @@ type Config struct {
 	MCPTokenFile                                            string // BACKEND_MCP_TOKEN_FILE, trimmed, required (spec L1-M7-B21 D3, D24)
 	IssuerURL                                               string // ISSUER_URL; "" = host management is off (spec L2-M5-B11 D14)
 	IssuerSecret                                            issuer.Secret
+	EnrollmentAddr                                          string              // ENROLLMENT_ADDR, the listen address; "" without IssuerURL
+	Enrollment                                              *enrollment.Central // nil without IssuerURL (spec L2-M5-B12 D11)
 }
 
 // HTTPAddr reads BACKEND_HTTP_ADDR (default DefaultHTTPAddr) and checks it is host:port with a
@@ -368,14 +381,22 @@ func HTTPAddr(getenv func(string) string) (string, error) {
 	if addr == "" {
 		addr = DefaultHTTPAddr
 	}
-	_, port, err := net.SplitHostPort(addr)
-	if err != nil {
-		return "", fmt.Errorf("%w %q: want host:port", ErrInvalidHTTPAddr, addr)
-	}
-	if n, err := strconv.Atoi(port); err != nil || n < 0 || n > 65535 {
-		return "", fmt.Errorf("%w %q: port must be 0-65535", ErrInvalidHTTPAddr, addr)
+	if err := checkListenAddr(addr); err != nil {
+		return "", fmt.Errorf("%w %q: %w", ErrInvalidHTTPAddr, addr, err)
 	}
 	return addr, nil
+}
+
+// checkListenAddr requires host:port with a numeric port; the host may be empty and the port 0.
+func checkListenAddr(addr string) error {
+	_, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return errors.New("want host:port")
+	}
+	if n, err := strconv.Atoi(port); err != nil || n < 0 || n > 65535 {
+		return errors.New("port must be 0-65535")
+	}
+	return nil
 }
 
 // NATS is the NATS transport half of the configuration: the keys and rules every NATS client
@@ -659,12 +680,34 @@ func Load(getenv func(string) string) (Config, error) {
 		if c.IssuerSecret, err = issuer.ReadSecret(get(EnvIssuerSecretFile)); err != nil {
 			errs = append(errs, fmt.Errorf("%w: %w", ErrInvalidIssuerSecretFile, err))
 		}
+		if err := c.loadEnrollment(get); err != nil {
+			errs = append(errs, fmt.Errorf("%w: %w", ErrInvalidEnrollment, err))
+		}
 	}
 
 	if err := errors.Join(errs...); err != nil {
 		return Config{}, err
 	}
 	return c, nil
+}
+
+// loadEnrollment fills EnrollmentAddr and Enrollment; it runs after loadHostStatus, whose heartbeat it hands on.
+func (c *Config) loadEnrollment(get func(string) string) error {
+	if c.EnrollmentAddr = get(EnvEnrollmentAddr); c.EnrollmentAddr == "" {
+		c.EnrollmentAddr = DefaultEnrollmentAddr
+	}
+	addrErr := checkListenAddr(c.EnrollmentAddr)
+	if addrErr != nil {
+		addrErr = fmt.Errorf("%s %q: %w", EnvEnrollmentAddr, c.EnrollmentAddr, addrErr)
+	}
+	level, levelErr := logging.LevelFromEnv(get)
+	var err error
+	c.Enrollment, err = enrollment.Load(enrollment.Options{
+		PublishAddr: get(enrollment.EnvPublishAddr), PublishPort: get(enrollment.EnvPublishPort),
+		CertFile: get(enrollment.EnvTLSCertFile), KeyFile: get(enrollment.EnvTLSKeyFile), NATSCertFile: get(enrollment.EnvNATSCertFile),
+		CAFile: c.TLSCA, Heartbeat: c.AgentHeartbeatInterval, LogLevel: level,
+	})
+	return errors.Join(addrErr, levelErr, err)
 }
 
 // loadHostStatus fills the four host status keys (spec L1-M2-B05 §6.4). Each defaults when
@@ -831,7 +874,7 @@ func (c Config) LogValue() slog.Value {
 	for _, u := range c.NATSURLs {
 		urls = append(urls, redactURL(u))
 	}
-	return slog.GroupValue(
+	attrs := []slog.Attr{
 		slog.String("http_addr", c.HTTPAddr),
 		slog.Any("nats_urls", urls),
 		slog.String("nats_creds_file", c.CredsFile),
@@ -869,7 +912,11 @@ func (c Config) LogValue() slog.Value {
 		slog.String("mcp_token_file", c.MCPTokenFile), // a path, not a secret (D24)
 		slog.String("persistence_file", c.PersistenceFile),
 		slog.String("issuer_url", c.IssuerURL), // http://host:port, checked to hold nothing else
-	)
+	}
+	if c.Enrollment != nil {
+		attrs = append(attrs, slog.String("enrollment_addr", c.EnrollmentAddr), slog.Any("enrollment", *c.Enrollment)) // its LogValue holds no key
+	}
+	return slog.GroupValue(attrs...)
 }
 
 // safeURL masks the userinfo password of CENTRIFUGO_API_URL before it is logged or put into an
