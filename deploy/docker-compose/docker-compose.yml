@@ -60,7 +60,8 @@
 # service's NATS_CREDS_FILE; provisioner.creds reaches no container (the provisioner runs on the host).
 # operator/ is never mounted as a directory; its agent-signer.nk alone reaches the issuer, as one
 # read-only file (spec L2-M5-B11 D8). The backend reads the host registry through the registry/ directory
-# bind, the backend's one directory bind; the issuer's four are listed below. `make down` keeps nats-data: a volume from before operator mode keeps
+# bind and what new hosts download through install/, its two directory binds; the issuer's four are listed
+# below. `make down` keeps nats-data: a volume from before operator mode keeps
 # its old global-account streams on disk, unused; after `make down`,
 # `docker volume rm docker-observability_nats-data` reclaims them. `make down` keeps mcp-tokens as
 # it keeps nats-data, and `docker volume rm docker-observability_mcp-tokens` deletes every MCP
@@ -254,11 +255,13 @@ services:
       ISSUER_SHARED_SECRET_FILE: /run/secrets/issuer_shared_secret
       # The enrollment listener (spec L2-M5-B12 §6.6): where it listens in the container, its certificate and key,
       # and what a new host is told. The published address and port are the ones in ports: below, and the NATS
-      # server's certificate says whether a remote host could verify that address.
+      # server's certificate says whether a remote host could verify that address. The install directory is what
+      # it lets a new host download.
       ENROLLMENT_ADDR: ":8443"
       ENROLLMENT_TLS_CERT_FILE: /etc/enrollment/enroll.crt
       ENROLLMENT_TLS_KEY_FILE: /run/secrets/enroll.key
       ENROLLMENT_NATS_CERT_FILE: /etc/enrollment/nats-server.crt
+      ENROLLMENT_INSTALL_DIR: /etc/enrollment/install
       ENROLLMENT_PUBLISH_PORT: ${ENROLLMENT_PUBLISH_PORT:-8443}
       NATS_PUBLISH_ADDR: ${NATS_PUBLISH_ADDR:-127.0.0.1}
     # default for NATS, Centrifugo and web; logstore for the store (spec L1-M8-I12 D6); metricstore
@@ -272,8 +275,8 @@ services:
         source: mcp-tokens
         target: /var/lib/backend/mcp-tokens
       # Dev users (bcrypt hashes) and the host registry: `hostctl add` keeps registry/persistence.json,
-      # first copied from the committed seed deploy/backend/persistence.json (D-90). The backend's one
-      # directory bind (D-88). Long syntax defaults create_host_path to true, which would turn a missing source
+      # first copied from the committed seed deploy/backend/persistence.json (D-90). One of the backend's
+      # two directory binds (D-88). Long syntax defaults create_host_path to true, which would turn a missing source
       # into a directory (spec MVP-M1-B03 F13).
       - type: bind
         source: ${HOSTCTL_STATE_DIR:-../../.hostctl}/registry
@@ -348,6 +351,15 @@ services:
       - type: bind
         source: ${HOSTCTL_STATE_DIR:-../../.hostctl}/pki/server.crt
         target: /etc/enrollment/nats-server.crt
+        read_only: true
+        bind:
+          create_host_path: false
+      # What a new host downloads: the agent image, the agent unit and their checksums, written by
+      # `hostctl publish` (make install-files). No secret. The directory is bound, not its files, because the
+      # set changes while the backend runs.
+      - type: bind
+        source: ${HOSTCTL_STATE_DIR:-../../.hostctl}/install
+        target: /etc/enrollment/install
         read_only: true
         bind:
           create_host_path: false

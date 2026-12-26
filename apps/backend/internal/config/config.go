@@ -272,6 +272,9 @@ const (
 const (
 	EnvEnrollmentAddr     = "ENROLLMENT_ADDR"
 	DefaultEnrollmentAddr = ":8443"
+	// EnvEnrollmentInstallDir names the directory with what new hosts download (spec L2-M5-I09 §6.7). It is not
+	// checked at start: the first `make up` fills it later. Empty, the listener has no files to offer.
+	EnvEnrollmentInstallDir = "ENROLLMENT_INSTALL_DIR"
 )
 
 // Sentinel errors, each wrapped by the matching Load failure. No error carries a secret value.
@@ -372,6 +375,7 @@ type Config struct {
 	IssuerSecret                                            issuer.Secret
 	EnrollmentAddr                                          string              // ENROLLMENT_ADDR, the listen address; "" without IssuerURL
 	Enrollment                                              *enrollment.Central // nil without IssuerURL (spec L2-M5-B12 D11)
+	EnrollmentInstallDir                                    string              // ENROLLMENT_INSTALL_DIR; "" without IssuerURL
 }
 
 // HTTPAddr reads BACKEND_HTTP_ADDR (default DefaultHTTPAddr) and checks it is host:port with a
@@ -691,11 +695,12 @@ func Load(getenv func(string) string) (Config, error) {
 	return c, nil
 }
 
-// loadEnrollment fills EnrollmentAddr and Enrollment; it runs after loadHostStatus, whose heartbeat it hands on.
+// loadEnrollment fills the Enrollment fields; it runs after loadHostStatus, whose heartbeat it hands on.
 func (c *Config) loadEnrollment(get func(string) string) error {
 	if c.EnrollmentAddr = get(EnvEnrollmentAddr); c.EnrollmentAddr == "" {
 		c.EnrollmentAddr = DefaultEnrollmentAddr
 	}
+	c.EnrollmentInstallDir = get(EnvEnrollmentInstallDir)
 	addrErr := checkListenAddr(c.EnrollmentAddr)
 	if addrErr != nil {
 		addrErr = fmt.Errorf("%s %q: %w", EnvEnrollmentAddr, c.EnrollmentAddr, addrErr)
@@ -914,7 +919,8 @@ func (c Config) LogValue() slog.Value {
 		slog.String("issuer_url", c.IssuerURL), // http://host:port, checked to hold nothing else
 	}
 	if c.Enrollment != nil {
-		attrs = append(attrs, slog.String("enrollment_addr", c.EnrollmentAddr), slog.Any("enrollment", *c.Enrollment)) // its LogValue holds no key
+		attrs = append(attrs, slog.String("enrollment_addr", c.EnrollmentAddr),
+			slog.String("enrollment_install_dir", c.EnrollmentInstallDir), slog.Any("enrollment", *c.Enrollment)) // its LogValue holds no key
 	}
 	return slog.GroupValue(attrs...)
 }

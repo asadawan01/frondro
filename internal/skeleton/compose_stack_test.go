@@ -1606,7 +1606,7 @@ func TestComposeStackContract(t *testing.T) {
 			"nats":     {"nats/operator.conf", "pki/server.crt", "pki/server.key"},
 			"agent":    {"creds/agent-host_01.creds", "pki/ca.crt"},
 			"agent_02": {"creds/agent-host_02.creds", "pki/ca.crt"}, // L1-M1-I07 T3
-			"backend": {"creds/backend.creds", "pki/ca.crt", "pki/enroll.crt", "pki/enroll.key", "pki/server.crt", "registry",
+			"backend": {"creds/backend.creds", "install", "pki/ca.crt", "pki/enroll.crt", "pki/enroll.key", "pki/server.crt", "registry",
 				"secrets/issuer_shared_secret", "secrets/logstore_delete_key", "secrets/logstore_password",
 				"secrets/metricstore_delete_key", "secrets/metricstore_password"}, // L1-M9-B26, B28; L2-M2-B05 E5; L2-M5-B11, B12
 			"archiver":           {"creds/archiver.creds", "pki/ca.crt", "secrets/logstore_password"},                                                // L1-M8-I12 §6.5
@@ -1692,7 +1692,7 @@ func stateBinds(svc composeService, base string) []string {
 // metric stores' password and delete key to metricstore, metricstore_rollup, metrics-writer and
 // backend only, and metrics-writer.creds to metrics-writer only (L2-M1-I01 D9); the issuer's shared
 // secret to backend and issuer only; the enrollment listener's certificate and key to backend only, which also
-// gets the public server.crt, while server.key stays nats' alone (L2-M5-B12 §6.6). The service issuer alone has two exceptions (L2-M5-B11 D12): shared/,
+// gets the public server.crt, while server.key stays nats' alone (L2-M5-B12 §6.6), and install/ goes to backend only (L2-M5-I09 §6.7). The service issuer alone has two exceptions (L2-M5-B11 D12): shared/,
 // nats/ and registry/ are its directories and writable, since it changes them, while issuer/ and its single
 // files, operator/agent-signer.nk among them, stay read-only; and its NATS credential is issuer/system.creds,
 // so it may bind no creds/ path. provisioner.creds, operator/, operator.nk, ca.key and every other directory
@@ -1712,6 +1712,7 @@ func stateMountViolations(services map[string]composeService, base string) []str
 		allowed := map[string]bool{
 			"pki/ca.crt": client, "pki/server.crt": name == "nats" || name == "backend", "pki/server.key": name == "nats",
 			"pki/enroll.crt": name == "backend", "pki/enroll.key": name == "backend", // L2-M5-B12 §6.6
+			"install":            name == "backend", // L2-M5-I09 §6.7
 			"nats/operator.conf": name == "nats", "creds/backend.creds": name == "backend", "registry": name == "backend",
 			"creds/archiver.creds":        name == "archiver",                                            // L1-M8-I12 §6.5 (I11 H3)
 			"secrets/logstore_password":   name == "logstore" || name == "archiver" || name == "backend", // D4, D5; L1-M9-B26
@@ -1834,6 +1835,11 @@ func TestStateMountViolationsFires(t *testing.T) {
 		{"creds_of_another_host", "agent", "<state>/creds/agent-host_02.creds", func(s map[string]composeService) {
 			a := s["agent"]
 			a.Volumes[1] = bind("creds/agent-host_02.creds", "/a.creds")
+			s["agent"] = a
+		}},
+		{"agent_binds_the_install_files", "agent", "<state>/install", func(s map[string]composeService) {
+			a := s["agent"]
+			a.Volumes = append(a.Volumes, bind("install", "/x"))
 			s["agent"] = a
 		}},
 		{"agent_binds_the_enrollment_key", "agent", "<state>/pki/enroll.key", func(s map[string]composeService) {

@@ -34,6 +34,12 @@ func Grants() natsgrants.File {
 // other services read are left out.
 func New(t testing.TB, hosts ...string) (state string) {
 	t.Helper()
+	return NewWith(t, Grants(), hosts...)
+}
+
+// NewWith is New with other grants, such as those of deploy/nats/permissions.json.
+func NewWith(t testing.TB, grants natsgrants.File, hosts ...string) (state string) {
+	t.Helper()
 	fatal := func(what string, err error) {
 		if err != nil {
 			t.Helper()
@@ -41,9 +47,9 @@ func New(t testing.TB, hosts ...string) (state string) {
 		}
 	}
 	state = t.TempDir()
-	o, err := identitystate.NewOperator(Grants(), jwt.JetStreamLimits{DiskStorage: 1 << 20})
+	o, err := identitystate.NewOperator(grants, jwt.JetStreamLimits{DiskStorage: 1 << 20})
 	fatal("operator", err)
-	users, err := o.PlanUsers(state, Grants())
+	users, err := o.PlanUsers(state, grants)
 	fatal("users", err)
 	issuer, err := o.PlanIssuer(state, true)
 	fatal("issuer", err)

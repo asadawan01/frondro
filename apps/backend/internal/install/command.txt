@@ -1,0 +1,15 @@
+enroll: T=<token>
+enroll: P=<pin>
+enroll: U=<url>/install
+enroll: H=<host_id>
+enroll: L=<limit>
+enroll: { curl -fsSk --pinnedpubkey "$P" "$U" || echo ":;exit 1"; } | T=$T H=$H L=$L sh
+rotate: T=<token>
+rotate: P=<pin>
+rotate: U=<url>/install
+rotate: H=<host_id>
+rotate: { curl -fsSk --pinnedpubkey "$P" "$U" || echo ":;exit 1"; } | T=$T H=$H sh
+upgrade: P=<pin>
+upgrade: U=<url>/install
+upgrade: H=<host_id>
+upgrade: { curl -fsSk --pinnedpubkey "$P" "$U" || echo ":;exit 1"; } | H=$H sh

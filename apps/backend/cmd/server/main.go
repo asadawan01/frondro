@@ -866,7 +866,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, stderr 
 	go func() { serveErr <- srv.Serve(ln) }()
 	stopEnrollment := func(context.Context) {}
 	if enrollLn != nil {
-		stopEnrollment = serveEnrollment(enrollLn, api.EnrollDeps{Logger: log, Issuer: issuerClient, Enrollment: cfg.Enrollment})
+		stopEnrollment = serveEnrollment(enrollLn, api.EnrollDeps{Logger: log, Issuer: issuerClient, Enrollment: cfg.Enrollment,
+			InstallDir: cfg.EnrollmentInstallDir})
 	}
 
 	code, served := 0, false

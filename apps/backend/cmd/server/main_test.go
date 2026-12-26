@@ -49,6 +49,7 @@ import (
 	"github.com/asadawan01/frondro/apps/backend/internal/metricstore"
 	"github.com/asadawan01/frondro/apps/backend/internal/natsclient"
 	"github.com/asadawan01/frondro/apps/backend/internal/persistence"
+	"github.com/asadawan01/frondro/internal/installfiles"
 	"github.com/asadawan01/frondro/internal/natsgrants"
 	"github.com/asadawan01/frondro/internal/natstest"
 	messagingv1 "github.com/asadawan01/frondro/packages/generated-proto/observability/messaging/v1"
@@ -772,6 +773,27 @@ func enrollmentEnv(t *testing.T, p natstest.PKI) map[string]string {
 		config.EnvEnrollmentAddr: "127.0.0.1:0", enrollment.EnvTLSCertFile: p.CertFile, enrollment.EnvTLSKeyFile: p.KeyFile, enrollment.EnvNATSCertFile: natsCert}
 }
 
+// installFilesDir holds one set of install files, whose unit is the text "the unit".
+func installFilesDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	file := func(text string) installfiles.File {
+		sum := sha256.Sum256([]byte(text))
+		return installfiles.File{SHA256: hex.EncodeToString(sum[:]), Bytes: int64(len(text))}
+	}
+	set := installfiles.Set{Version: 1, AgentVersion: "v1", ImageID: "sha256:" + strings.Repeat("0", 64), Image: file("the image"), Unit: file("the unit")}
+	manifest, err := json.Marshal(set)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, text := range map[string]string{set.ImageName(): "the image", set.UnitName(): "the unit", installfiles.Manifest: string(manifest)} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
 // TestRunServesEnrollment (spec L2-M5-B12 T12): with the issuer away the backend starts, is live, and answers on
 // the enrollment listener with the pin it logged; it stops cleanly, and no line holds a secret (AC1, AC4).
 func TestRunServesEnrollment(t *testing.T) {
@@ -781,6 +803,7 @@ func TestRunServesEnrollment(t *testing.T) {
 	for k, v := range enrollmentEnv(t, s.pki) {
 		env[k] = v
 	}
+	env[config.EnvEnrollmentInstallDir] = installFilesDir(t)
 	logs := &syncBuffer{}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -823,6 +846,14 @@ func TestRunServesEnrollment(t *testing.T) {
 	_ = resp.Body.Close()
 	if want := `{"version":1,"error":"issuer_unavailable","tokenUnused":true}`; resp.StatusCode != http.StatusServiceUnavailable || strings.TrimSpace(string(body)) != want {
 		t.Errorf("enroll: %d %s; want 503 %s", resp.StatusCode, body, want)
+	}
+	if resp, err = peer.Get("https://" + addr + "/install/docker-compose.yml"); err != nil {
+		t.Fatalf("the agent unit: %v", err)
+	}
+	body, _ = io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || string(body) != "the unit" {
+		t.Errorf("the agent unit: %d %s; want the file in %s", resp.StatusCode, body, config.EnvEnrollmentInstallDir)
 	}
 
 	cancel()
