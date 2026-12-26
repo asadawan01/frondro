@@ -577,6 +577,15 @@ pack every host shares. `make agent-upgrade-pack` runs it with the version it re
 go run ./scripts/hostctl pack -version <version>
 ```
 
+**`publish`:** write `<state>/install/`, the files that new hosts download from central: the agent image, the
+agent unit and their checksums. None of them is secret. `make install-files` is the usual way: it reads the
+image's details, saves the image and runs `publish` twice, the second time with `-saved`. `make up` runs it.
+
+```sh
+# central host, repository root
+go run ./scripts/hostctl publish -image-id <id> -platform linux/amd64 -version <version>
+```
+
 **`pki`:** create the dev CA once, and issue or reissue the NATS server certificate and the enrollment
 certificate. A reissued enrollment certificate keeps its key, `<state>/pki/enroll.key`, so the `sha256//…`
 fingerprint that `pki` prints stays the same. `make up` and `make pki` run it.

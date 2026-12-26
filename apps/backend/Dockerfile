@@ -12,6 +12,8 @@ COPY packages packages
 # The issuer's identity state code, which it shares with hostctl, and the grants that code signs (spec L2-M5-B11).
 COPY internal/identitystate internal/identitystate
 COPY internal/natsgrants internal/natsgrants
+# The manifest of the files that new hosts download, which hostctl writes and the backend reads.
+COPY internal/installfiles internal/installfiles
 ARG BACKEND_VERSION=dev
 RUN CGO_ENABLED=0 GOTOOLCHAIN=local go build -trimpath -ldflags "-s -w -X main.version=${BACKEND_VERSION}" \
     -o /out/backend ./apps/backend/cmd/server

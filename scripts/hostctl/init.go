@@ -195,6 +195,10 @@ func convergeState(s *identitystate.Session, state string, grants natsgrants.Fil
 			return err
 		}
 	}
+	// make up starts the backend, which binds this directory, before make install-files fills it (spec L2-M5-I09 D8).
+	if err := s.EnsureDir(installDirName, identitystate.OpenDirMode); err != nil {
+		return err
+	}
 	if err := s.WriteSigningKey(issuer); err != nil { // before anything that names it
 		return err
 	}

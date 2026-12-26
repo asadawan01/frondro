@@ -231,7 +231,7 @@ func TestStateModes(t *testing.T) {
 	}
 	root := setup(t)
 	state := filepath.Join(root, ".hostctl")
-	want := map[string]fs.FileMode{"": 0o700, "operator": 0o700, "creds": 0o700, "nats": 0o700, "registry": 0o755,
+	want := map[string]fs.FileMode{"": 0o700, "operator": 0o700, "creds": 0o700, "nats": 0o700, "registry": 0o755, "install": 0o755,
 		"nats/operator.conf": 0o644, "registry/persistence.json": 0o644, "creds/agent-host_03.creds": 0o644,
 		"secrets": 0o700, "secrets/logstore_password": 0o644, "secrets/logstore_delete_key": 0o644, // L1-M8-I12 D4; L1-M9-B28 D4
 		"secrets/metricstore_password": 0o644, "secrets/metricstore_delete_key": 0o644, // L2-M1-I01 D9

@@ -95,7 +95,7 @@ func TestEnrollAnswers(t *testing.T) {
 	}
 }
 
-// TestEnrollListenerServesNothingElse (T7): over real TLS the listener answers 404 to every path but its one,
+// TestEnrollListenerServesNothingElse (T7): over real TLS the listener answers 404 to every path but its four,
 // speaks HTTP/1.1 only and logs nothing of what a request holds; the enroll route is not on the API (AC1).
 func TestEnrollListenerServesNothingElse(t *testing.T) {
 	k := newHostKit(t, noIssuer(t))
@@ -132,7 +132,9 @@ func TestEnrollListenerServesNothingElse(t *testing.T) {
 
 	targets := [][2]string{{"OPTIONS", "*"}, {"POST", "//api/v1/agents/enroll"}, {"POST", "/api/v1/agents/enroll/"}, {"POST", "/a/../api/v1/agents/enroll"},
 		{"GET", "/"}, {"GET", "/health/live"}, {"GET", "/metrics"}, {"POST", "/mcp"}, {"POST", "/api/v1/auth/login"}, {"POST", "/api/v1/auth/logout"},
-		{"POST", "/centrifugo/subscribe"}, {"POST", "/centrifugo/sub_refresh"}, {"GET", "/" + marker}, {"GET", "/?token=" + marker}}
+		{"POST", "/centrifugo/subscribe"}, {"POST", "/centrifugo/sub_refresh"}, {"GET", "/" + marker}, {"GET", "/?token=" + marker},
+		{"GET", "/install/"}, {"GET", "/install/agent-image.tar/"}, {"GET", "/install/install.json"}, {"GET", "//install"}, {"GET", "/a/../install"},
+		{"GET", "/install/../install"}, {"GET", "/INSTALL"}}
 	for _, route := range protectedRoutes(Deps{}) {
 		method, path := requestFor(route.pattern, "host_01")
 		targets = append(targets, [2]string{method, path})
@@ -144,6 +146,13 @@ func TestEnrollListenerServesNothingElse(t *testing.T) {
 	}
 	if resp := request(http.MethodGet, enrollPath); resp.StatusCode != http.StatusMethodNotAllowed || resp.Header.Get("Allow") != http.MethodPost || !resp.Close {
 		t.Errorf("GET on the enroll path: %d, Allow %q, close %v; want 405, POST and no keep-alive", resp.StatusCode, resp.Header.Get("Allow"), resp.Close)
+	}
+	for _, path := range []string{installPath, installImagePath, installUnitPath} {
+		for _, method := range []string{http.MethodPost, http.MethodHead} {
+			if resp := request(method, path); resp.StatusCode != http.StatusMethodNotAllowed || resp.Header.Get("Allow") != http.MethodGet {
+				t.Errorf("%s %s: %d, Allow %q; want 405 and GET", method, path, resp.StatusCode, resp.Header.Get("Allow"))
+			}
+		}
 	}
 	if conn, err := tls.Dial("tcp", addr, config("h2")); err == nil {
 		_ = conn.Close()

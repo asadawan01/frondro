@@ -68,6 +68,8 @@
 #                         --always`, else dev with a warning; refused unless [0-9A-Za-z][0-9A-Za-z._+-]*, at most 64
 #                         bytes (L2-M4-I05 D1-D4). Tests set it, so no test runs git (D11)
 #   VERSION_GIT           how git is resolved for STACK_VERSION only (tests: a missing binary drives the dev fallback)
+#   HOSTCTL               how `make install-files` runs hostctl (default go run ./scripts/hostctl; a test gives it a
+#                         built binary and runs in a copy of the tree); the other targets do not read it
 
 # SHELL is set explicitly so recipes behave identically on a Windows dev host and on
 # Linux (MVP_DESIGN.md §6.7). `-o pipefail` is deliberately absent: Linux /bin/sh is often
@@ -120,6 +122,7 @@ BUNDLE_ARGS ?=
 DISK_CHECK_INPUT ?=
 STACK_VERSION ?=
 VERSION_GIT ?= git
+HOSTCTL ?= go run ./scripts/hostctl
 
 # L2-M4-I05 D1-D4: resolve the one version of this run into $$ver; a failed describe is dev (warned), a malformed one exits 2.
 # Shell-time, once per recipe run, so no other target ever runs git (D2); `$@` names the running target.
@@ -129,7 +132,7 @@ RESOLVE_STACK_VERSION = ver='$(subst ','\'',$(STACK_VERSION))'; \
 	case "$$ver" in -*|*[!0-9A-Za-z._+-]*) echo "make $@: version \"$$ver\" is not a usable image version (letters, digits, . _ + -, at most 64 bytes, not starting with -)" >&2; exit 2;; esac; \
 	if [ $${\#ver} -gt 64 ]; then echo "make $@: version \"$$ver\" is longer than 64 bytes" >&2; exit 2; fi
 
-.PHONY: build test test-integration test-exclusive lint fmt up issuer-unlock down logs disk-check pki agent-bundle agent-upgrade-pack version drills proto proto-check gates web-deps python-deps python-env-check python-lint python-typecheck python-test sre-config-valid
+.PHONY: build test test-integration test-exclusive lint fmt up issuer-unlock down logs disk-check install-files pki agent-bundle agent-upgrade-pack version drills proto proto-check gates web-deps python-deps python-env-check python-lint python-typecheck python-test sre-config-valid
 
 ## build — compile every Go package in the module
 build:
@@ -251,10 +254,16 @@ fmt:
 ## Issuer (L2-M5-B11): `hostctl init` also prints the uid:gid that owns the state the issuer writes; the final up runs the
 ## issuer as that user (ISSUER_USER). init waits for the state's lock: a leftover of a stopped issuer needs `make issuer-unlock`.
 ## Version (L2-M4-I05): up resolves STACK_VERSION first (a malformed value stops it before hostctl init) and passes it to the final build, so every image it builds carries it.
+## Install files: after the final up, `make install-files` puts the agent image that this run built where the backend offers
+## it to new hosts, so no host is offered an agent that is newer than the running central stack. When the final up fails,
+## the files of the previous run stay.
+## Length: the whole recipe is one argument of sh, and Windows cuts an argument at a little over 8 KB. So up reads the two file
+## paths into $envf and $compf once and uses those: repeated in full, a long path would push the recipe over that limit.
 up:
 	@$(RESOLVE_STACK_VERSION); \
-	echo "==> go run ./scripts/hostctl init -env-file $(STACK_ENV_FILE) -streams $(STREAMS_DIR)"; \
-	init="$$(go run ./scripts/hostctl init -env-file "$(STACK_ENV_FILE)" -streams "$(STREAMS_DIR)")"; rc=$$?; printf '%s\n' "$$init"; \
+	envf="$(STACK_ENV_FILE)"; compf="$(STACK_COMPOSE_FILE)"; \
+	echo "==> go run ./scripts/hostctl init -env-file $$envf -streams $(STREAMS_DIR)"; \
+	init="$$(go run ./scripts/hostctl init -env-file "$$envf" -streams "$(STREAMS_DIR)")"; rc=$$?; printf '%s\n' "$$init"; \
 	if [ $$rc -ne 0 ]; then echo "make up: hostctl init failed" >&2; exit 1; fi; \
 	disk="$$(printf '%s\n' "$$init" | sed -n 's/^hostctl init: logstore disk limit -//p' | tr -d '\r')"; \
 	if [ -z "$$disk" ]; then echo "make up: hostctl init printed no logstore disk limit" >&2; exit 1; fi; \
@@ -263,20 +272,20 @@ up:
 	if [ -z "$$floor" ]; then echo "make up: hostctl init printed no metricstore floor" >&2; exit 1; fi; \
 	issuer="$$(printf '%s\n' "$$init" | sed -n 's/^hostctl init: issuer user //p' | tr -d '\r')"; \
 	if [ -z "$$issuer" ]; then echo "make up: hostctl init printed no issuer user" >&2; exit 1; fi; \
-	echo "==> go run ./scripts/hostctl add -env-file $(STACK_ENV_FILE) -exist-ok host_01"; \
-	add="$$(go run ./scripts/hostctl add -env-file "$(STACK_ENV_FILE)" -exist-ok host_01)"; rc=$$?; printf '%s\n' "$$add"; \
+	echo "==> go run ./scripts/hostctl add -env-file $$envf -exist-ok host_01"; \
+	add="$$(go run ./scripts/hostctl add -env-file "$$envf" -exist-ok host_01)"; rc=$$?; printf '%s\n' "$$add"; \
 	if [ $$rc -ne 0 ]; then echo "make up: hostctl add failed" >&2; exit 1; fi; \
-	echo "==> docker compose -f $(STACK_COMPOSE_FILE) --env-file $(STACK_ENV_FILE) config --services"; \
-	services="$$($(DOCKER) compose -f "$(STACK_COMPOSE_FILE)" --env-file "$(STACK_ENV_FILE)" config --services)"; \
+	echo "==> docker compose -f $$compf --env-file $$envf config --services"; \
+	services="$$($(DOCKER) compose -f "$$compf" --env-file "$$envf" config --services)"; \
 	services="$$(printf '%s\n' "$$services" | tr -d '\r')"; \
 	multihost=""; add2=""; \
 	if printf '%s\n' "$$services" | grep -qx agent_02; then multihost=1; \
-		echo "==> go run ./scripts/hostctl add -env-file $(STACK_ENV_FILE) -exist-ok -name \"Local Docker host (agent_02)\" -description \"Second agent of the multihost profile, same Docker engine\" host_02"; \
-		add2="$$(go run ./scripts/hostctl add -env-file "$(STACK_ENV_FILE)" -exist-ok -name "Local Docker host (agent_02)" -description "Second agent of the multihost profile, same Docker engine" host_02)"; rc=$$?; printf '%s\n' "$$add2"; \
+		echo "==> go run ./scripts/hostctl add -env-file $$envf -exist-ok -name \"Local Docker host (agent_02)\" -description \"Second agent of the multihost profile, same Docker engine\" host_02"; \
+		add2="$$(go run ./scripts/hostctl add -env-file "$$envf" -exist-ok -name "Local Docker host (agent_02)" -description "Second agent of the multihost profile, same Docker engine" host_02)"; rc=$$?; printf '%s\n' "$$add2"; \
 		if [ $$rc -ne 0 ]; then echo "make up: hostctl add host_02 failed" >&2; exit 1; fi; \
 	fi; \
-	echo "==> go run ./scripts/hostctl pki -env-file $(STACK_ENV_FILE)"; \
-	pki="$$(go run ./scripts/hostctl pki -env-file "$(STACK_ENV_FILE)")"; rc=$$?; printf '%s\n' "$$pki"; \
+	echo "==> go run ./scripts/hostctl pki -env-file $$envf"; \
+	pki="$$(go run ./scripts/hostctl pki -env-file "$$envf")"; rc=$$?; printf '%s\n' "$$pki"; \
 	if [ $$rc -ne 0 ]; then echo "make up: hostctl pki failed" >&2; exit 1; fi; \
 	state="$$(printf '%s\n' "$$pki" | sed -n 's/^hostctl pki: state directory //p' | tr '\\' '/')"; \
 	if [ -z "$$state" ]; then echo "make up: hostctl pki printed no state directory" >&2; exit 1; fi; \
@@ -284,21 +293,24 @@ up:
 	if [ -z "$$natsaddr" ]; then echo "make up: hostctl pki printed no nats publish address" >&2; exit 1; fi; \
 	prov="$(PROVISION_NATS_ADDR)"; if [ -z "$$prov" ]; then prov="tls://$$natsaddr:4222"; fi; \
 	recreate=""; if printf '%s\n' "$$init" "$$add" "$$add2" "$$pki" | grep -Eq '$(BOOTSTRAP_CHANGED)'; then recreate="--force-recreate"; fi; \
-	printf '%s\n' "==> docker compose -f $(STACK_COMPOSE_FILE) --env-file $(STACK_ENV_FILE) up -d --wait --wait-timeout 120 $$recreate nats"; \
-	HOSTCTL_STATE_DIR="$$state" LOGSTORE_DISK_FLAG="$$dflag" LOGSTORE_DISK_VALUE="$$dvalue" METRICSTORE_MIN_FREE_DISK_BYTES="$$floor" $(DOCKER) compose -f "$(STACK_COMPOSE_FILE)" --env-file "$(STACK_ENV_FILE)" up -d --wait --wait-timeout 120 $$recreate nats; \
-	printf '%s\n' "==> go run ./scripts/provision-streams -dir $(STREAMS_DIR) -env-file $(STACK_ENV_FILE) -server $$prov -tls-ca $$state/pki/ca.crt -creds $$state/creds/provisioner.creds"; \
-	go run ./scripts/provision-streams -dir "$(STREAMS_DIR)" -env-file "$(STACK_ENV_FILE)" -server "$$prov" -tls-ca "$$state/pki/ca.crt" -creds "$$state/creds/provisioner.creds"; \
+	printf '%s\n' "==> docker compose -f $$compf --env-file $$envf up -d --wait --wait-timeout 120 $$recreate nats"; \
+	HOSTCTL_STATE_DIR="$$state" LOGSTORE_DISK_FLAG="$$dflag" LOGSTORE_DISK_VALUE="$$dvalue" METRICSTORE_MIN_FREE_DISK_BYTES="$$floor" $(DOCKER) compose -f "$$compf" --env-file "$$envf" up -d --wait --wait-timeout 120 $$recreate nats; \
+	printf '%s\n' "==> go run ./scripts/provision-streams -dir $(STREAMS_DIR) -env-file $$envf -server $$prov -tls-ca $$state/pki/ca.crt -creds $$state/creds/provisioner.creds"; \
+	go run ./scripts/provision-streams -dir "$(STREAMS_DIR)" -env-file "$$envf" -server "$$prov" -tls-ca "$$state/pki/ca.crt" -creds "$$state/creds/provisioner.creds"; \
 	if [ -z "$$multihost" ]; then \
-		printf '%s\n' "==> COMPOSE_PROFILES='*' docker compose -f $(STACK_COMPOSE_FILE) --env-file $(STACK_ENV_FILE) rm -sf agent_02 (not in the selected profiles)"; \
-		HOSTCTL_STATE_DIR="$$state" LOGSTORE_DISK_FLAG="$$dflag" LOGSTORE_DISK_VALUE="$$dvalue" METRICSTORE_MIN_FREE_DISK_BYTES="$$floor" COMPOSE_PROFILES='*' $(DOCKER) compose -f "$(STACK_COMPOSE_FILE)" --env-file "$(STACK_ENV_FILE)" rm -sf agent_02; \
+		printf '%s\n' "==> COMPOSE_PROFILES='*' docker compose -f $$compf --env-file $$envf rm -sf agent_02 (not in the selected profiles)"; \
+		HOSTCTL_STATE_DIR="$$state" LOGSTORE_DISK_FLAG="$$dflag" LOGSTORE_DISK_VALUE="$$dvalue" METRICSTORE_MIN_FREE_DISK_BYTES="$$floor" COMPOSE_PROFILES='*' $(DOCKER) compose -f "$$compf" --env-file "$$envf" rm -sf agent_02; \
 	fi; \
 	if ! printf '%s\n' "$$services" | grep -qx sre-agent; then \
-		printf '%s\n' "==> COMPOSE_PROFILES='*' docker compose -f $(STACK_COMPOSE_FILE) --env-file $(STACK_ENV_FILE) rm -sf sre-agent (not in the selected profiles)"; \
-		HOSTCTL_STATE_DIR="$$state" LOGSTORE_DISK_FLAG="$$dflag" LOGSTORE_DISK_VALUE="$$dvalue" METRICSTORE_MIN_FREE_DISK_BYTES="$$floor" COMPOSE_PROFILES='*' $(DOCKER) compose -f "$(STACK_COMPOSE_FILE)" --env-file "$(STACK_ENV_FILE)" rm -sf sre-agent; \
+		printf '%s\n' "==> COMPOSE_PROFILES='*' docker compose -f $$compf --env-file $$envf rm -sf sre-agent (not in the selected profiles)"; \
+		HOSTCTL_STATE_DIR="$$state" LOGSTORE_DISK_FLAG="$$dflag" LOGSTORE_DISK_VALUE="$$dvalue" METRICSTORE_MIN_FREE_DISK_BYTES="$$floor" COMPOSE_PROFILES='*' $(DOCKER) compose -f "$$compf" --env-file "$$envf" rm -sf sre-agent; \
 	fi; \
-	printf '%s\n' "==> STACK_VERSION=$$ver ISSUER_USER=$$issuer docker compose -f $(STACK_COMPOSE_FILE) --env-file $(STACK_ENV_FILE) up -d --build --wait --wait-timeout 120 $$recreate"; \
-	STACK_VERSION="$$ver" ISSUER_USER="$$issuer" HOSTCTL_STATE_DIR="$$state" LOGSTORE_DISK_FLAG="$$dflag" LOGSTORE_DISK_VALUE="$$dvalue" METRICSTORE_MIN_FREE_DISK_BYTES="$$floor" $(DOCKER) compose -f "$(STACK_COMPOSE_FILE)" --env-file "$(STACK_ENV_FILE)" up -d --build --wait --wait-timeout 120 $$recreate; \
-	"$(MAKE)" --no-print-directory disk-check STACK_COMPOSE_FILE="$(STACK_COMPOSE_FILE)" STACK_ENV_FILE="$(STACK_ENV_FILE)"
+	printf '%s\n' "==> STACK_VERSION=$$ver ISSUER_USER=$$issuer docker compose -f $$compf --env-file $$envf up -d --build --wait --wait-timeout 120 $$recreate"; \
+	STACK_VERSION="$$ver" ISSUER_USER="$$issuer" HOSTCTL_STATE_DIR="$$state" LOGSTORE_DISK_FLAG="$$dflag" LOGSTORE_DISK_VALUE="$$dvalue" METRICSTORE_MIN_FREE_DISK_BYTES="$$floor" $(DOCKER) compose -f "$$compf" --env-file "$$envf" up -d --build --wait --wait-timeout 120 $$recreate; \
+	if ! HOSTCTL_STATE_DIR="$$state" "$(MAKE)" --no-print-directory install-files STACK_ENV_FILE="$$envf"; then \
+		echo "make up: the stack is up, but the install files are not up to date; correct the error above and run make install-files" >&2; exit 1; \
+	fi; \
+	"$(MAKE)" --no-print-directory disk-check STACK_COMPOSE_FILE="$$compf" STACK_ENV_FILE="$$envf"
 
 ## issuer-unlock — clear the lock a stopped issuer left on the identity state (L2-M5-B11 D13): a one-off container of the
 ## issuer's own image takes the lock and frees it, because only the side that left it can tell it is a leftover. It works
@@ -394,6 +406,28 @@ disk-check:
 		noarchive) echo "make disk-check: metrics skipped (the log archive's numbers are missing)";; \
 		*) echo "make disk-check: metrics skipped ($${whym:-the probe printed no usable metric store numbers})";; \
 	esac
+
+## install-files — write <state>/install/, the one set of files that new hosts download from central (the agent image, the
+## agent unit and their checksums), from the agent image that `make up` built. `make up` runs it; it builds nothing itself.
+## hostctl publish says whether the image has changed, and only then is it saved and the set replaced; a failure on the way
+## leaves the previous set in use. An image that is not linux/amd64 is a notice, not a failure: no install files are written.
+install-files:
+	@info="$$($(DOCKER) image inspect -f '{{.Id}} {{.Os}}/{{.Architecture}} {{index .Config.Labels "org.opencontainers.image.version"}}' docker-observability-agent | tr -d '\r')"; \
+	set -- $$info; id="$${1-}"; platform="$${2-}"; label="$${3-}"; \
+	if [ -z "$$id" ]; then echo "make install-files: there is no agent image; make up builds it" >&2; exit 1; fi; \
+	publish() { \
+		echo "==> hostctl publish -env-file $(STACK_ENV_FILE) -image-id $$id -platform $$platform -version $$label $$*"; rc=0; \
+		out="$$($(HOSTCTL) publish -env-file "$(STACK_ENV_FILE)" -image-id "$$id" -platform "$$platform" -version "$$label" "$$@")" || rc=$$?; \
+		printf '%s\n' "$$out"; \
+		if [ $$rc -ne 0 ]; then echo "make install-files: hostctl publish failed" >&2; exit 1; fi; \
+	}; \
+	publish; \
+	file="$$(printf '%s\n' "$$out" | sed -n 's/^hostctl publish: save the image to //p' | tr -d '\r' | tr '\\' '/')"; \
+	if [ -n "$$file" ]; then \
+		printf '%s\n' "==> docker save -o $$file docker-observability-agent"; \
+		$(DOCKER) save -o "$$file" docker-observability-agent || { echo "make install-files: docker save failed; the previous install files stay in use" >&2; exit 1; }; \
+		publish -saved; \
+	fi
 
 ## pki — dev CA (created once, never reissued) and the NATS server certificate in HOSTCTL_STATE_DIR (default .hostctl); reissues the server certificate when NATS_TLS_SERVER_NAMES changes (L1-M1-I04)
 pki:

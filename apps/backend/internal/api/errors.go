@@ -18,6 +18,7 @@ const (
 	codeUnsupportedMediaType = "unsupported_media_type"
 	codeBusy                 = "busy"
 	codeInternal             = "internal_error"
+	codeInstallFilesMissing  = "install_files_missing" // the enrollment listener has nothing to install (spec L2-M5-I09 D8)
 	codeUnauthenticated      = "unauthenticated"
 	codeForbidden            = "forbidden"
 	codeInvalidHostID        = "invalid_host_id"

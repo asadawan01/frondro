@@ -16,15 +16,16 @@ import (
 )
 
 // enroll.go serves the enrollment listener (L2_SCOPE.md §3.1.5; spec L2-M5-B12 §6.3): the one surface of the
-// backend that an unauthenticated peer on the network can reach. It has its own exact-path table; no route
-// of NewHandler is reachable here, and the enroll route is reachable nowhere else.
+// backend that an unauthenticated peer on the network can reach. It has its own exact-path table: the enroll
+// route below, and the three downloads of install.go. No route of NewHandler is reachable here, and these are
+// reachable nowhere else.
 //
 // POST /api/v1/agents/enroll exchanges a one-time token and a public key for the host's identity. Statuses —
 // the documentation of record. First match wins. Every body from row 2 on says whether the token still works,
 // and Retry-After is there exactly when trying again can help.
 //
 //	                                                   answer                       tokenUnused  Retry-After
-//	 1 another path / another method on this path      404 not_found / 405          —            —
+//	 1 another path / another method on a path         404 not_found / 405          —            —
 //	 2 the address is over its rate                    429 rate_limited             true         3
 //	 3 not application/json / a bad body               415 / 400 bad_request        true         —
 //	 4 remote hosts cannot reach central               409 central_not_set_up       true         —
@@ -38,7 +39,7 @@ import (
 // Row 5 is one body, byte for byte. Rows 4 to 10 and a success write the one `host management` line. No
 // answer holds a text of the issuer's, and no line a token, a key or a JWT.
 
-// enrollPath is the listener's one route.
+// enrollPath is the route that spends a token.
 const enrollPath = "/api/v1/agents/enroll"
 
 // maxRedemptions is how many redemptions run at once, for all peers together: it leaves the issuer's queue
@@ -52,14 +53,17 @@ const (
 	retryWorkload = 5
 )
 
-// EnrollDeps are the enrollment listener's collaborators; Issuer and Enrollment are required.
+// EnrollDeps are the enrollment listener's collaborators; Issuer and Enrollment are required. InstallDir holds
+// the files of install.go; empty, the listener has none to offer.
 type EnrollDeps struct {
 	Logger     *slog.Logger
 	Issuer     *issuer.Client
 	Enrollment *enrollment.Central
+	InstallDir string
 }
 
-// NewEnrollHandler serves the enrollment listener: the enroll route, and 404 for every other path.
+// NewEnrollHandler serves the enrollment listener: the enroll route, the three downloads, and 404 for every
+// other path.
 func NewEnrollHandler(d EnrollDeps) http.Handler { return newEnroller(d).listener() }
 
 // enrollRoute is one entry of the listener's table. path is compared byte for byte, so no path is cleaned,
@@ -114,8 +118,9 @@ func (l *enrollListener) route(w *enrollResponse, r *http.Request) {
 	writeError(w, http.StatusNotFound, codeNotFound)
 }
 
-// enroller serves the enroll route.
+// enroller serves the enroll route, and holds the downloads beside it.
 type enroller struct {
+	files   *installFiles
 	log     *slog.Logger
 	issuer  *issuer.Client
 	central *enrollment.Central
@@ -128,11 +133,11 @@ func newEnroller(d EnrollDeps) *enroller {
 	if log == nil {
 		log = slog.New(slog.NewJSONHandler(io.Discard, nil))
 	}
-	return &enroller{log: log, issuer: d.Issuer, central: d.Enrollment, rate: newAddressLimiter(), places: make(chan struct{}, maxRedemptions)}
+	return &enroller{files: newInstallFiles(log, d), log: log, issuer: d.Issuer, central: d.Enrollment, rate: newAddressLimiter(), places: make(chan struct{}, maxRedemptions)}
 }
 
 func (e *enroller) listener() *enrollListener {
-	return &enrollListener{log: e.log, routes: []enrollRoute{{http.MethodPost, enrollPath, e.enroll}}}
+	return &enrollListener{log: e.log, routes: append([]enrollRoute{{http.MethodPost, enrollPath, e.enroll}}, e.files.routes()...)}
 }
 
 type enrollErrorBody struct {

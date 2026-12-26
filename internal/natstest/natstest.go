@@ -53,12 +53,12 @@ func URL(s *server.Server, scheme string) string {
 	return scheme + "://" + s.Addr().String()
 }
 
-// PKI is a throwaway CA and a server certificate for nats, localhost and 127.0.0.1. The CA key
+// PKI is a throwaway CA and a server certificate for nats, localhost, 127.0.0.1 and what NewPKI adds. The CA key
 // never leaves memory.
 type PKI struct{ CAFile, CertFile, KeyFile string }
 
-// NewPKI writes ECDSA P-256 PEM files under t.TempDir().
-func NewPKI(t testing.TB) PKI {
+// NewPKI writes ECDSA P-256 PEM files under t.TempDir(). ips are more addresses of the server certificate.
+func NewPKI(t testing.TB, ips ...net.IP) PKI {
 	t.Helper()
 	fatal := func(what string, err error) {
 		if err != nil {
@@ -86,7 +86,7 @@ func NewPKI(t testing.TB) PKI {
 	fatal("server key", err)
 	srvTmpl := &x509.Certificate{
 		SerialNumber: serial(), Subject: pkix.Name{CommonName: "nats"},
-		DNSNames: []string{"nats", "localhost"}, IPAddresses: []net.IP{net.IPv4(127, 0, 0, 1)},
+		DNSNames: []string{"nats", "localhost"}, IPAddresses: append([]net.IP{net.IPv4(127, 0, 0, 1)}, ips...),
 		NotBefore: now.Add(-time.Hour), NotAfter: now.Add(24 * time.Hour),
 		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 	}

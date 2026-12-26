@@ -4,7 +4,7 @@
 // service can use too (spec L2-M5-I07). hostctl never imports os/exec: it shells out to nothing, and it
 // connects only for remove (when it has an identity to revoke) and rotate -finish, which
 // push APP to the server as an in-memory SYS user over tls:// (spec L1-M1-I04 D14; spec L1-M1-I05
-// D6, D12; spec L1-M3-I09 D9, D11). init, add, pki, check, bundle, pack, rollback and plain rotate
+// D6, D12; spec L1-M3-I09 D9, D11). init, add, pki, check, bundle, pack, publish, rollback and plain rotate
 // connect to nothing.
 //
 // Usage:
@@ -24,6 +24,9 @@
 //	       and README (`make agent-bundle` adds the image; spec L1-M3-I10)
 //	pack   write <state>/upgrade/<version>/ for every host: the agent unit and README-upgrade.md
 //	       (`make agent-upgrade-pack` adds the image; spec L2-M4-I06)
+//	publish
+//	       write <state>/install/: the agent image, the agent unit and their checksums, which new hosts download
+//	       from central (`make install-files` saves the image; spec L2-M5-I09)
 //	pki    create the dev CA once and (re)issue the NATS server certificate and the enrollment
 //	       listener's, whose key a reissue keeps (`make pki`)
 //	rollback
@@ -99,6 +102,14 @@
 //	<state>/upgrade/                  0700  one directory per pack version (spec L2-M4-I06 D5)
 //	<state>/upgrade/<version>/        0700  docker-compose.yml, README-upgrade.md (0644 each); agent-image.tar
 //	                                        from make agent-upgrade-pack; no secret
+//	<state>/install/                  0755  one set of install files, no secret: the backend mounts it read-only and
+//	                                        serves it to any host (spec L2-M5-I09 §6.3)
+//	<state>/install/install.json      0644  the set's manifest: image ID, version, checksums, sizes; its rename
+//	                                        replaces the set
+//	<state>/install/agent-image-<sha256>.tar, docker-compose-<sha256>.yml
+//	                                  0644  the saved agent image and the agent unit
+//	<state>/install/agent-image.incoming.tar
+//	                                  0600  what docker save wrote, until publish -saved has copied it
 //
 // On Linux run as root, init and add give shared/, issuer/, nats/, registry/ and operator/agent-signer.nk to the user
 // the issuer runs as, which init prints (spec L2-M5-B11 D15).
@@ -106,8 +117,8 @@
 // init, add, remove, rotate and rollback change the identity state under one lock, which the issuer service takes
 // too, so they wait for each other, for at most 30 s; make issuer-unlock clears what a stopped issuer left of it. The first init, add, remove or rotate on a state that an earlier release wrote, or
 // that rollback prepared, moves app.jwt and the rotation records from operator/ to shared/, unchanged.
-// check and bundle take no lock, read either layout and never write the identity state; pki, pack and bundle
-// write only outside it.
+// check and bundle take no lock, read either layout and never write the identity state; pki, pack, publish and
+// bundle write only outside it.
 //
 // Inputs: HOSTCTL_STATE_DIR (default .hostctl), NATS_TLS_SERVER_NAMES and, for pki, bundle and the
 // default -server of remove and rotate -finish (tls://<NATS_PUBLISH_ADDR>:4222, CA <state>/pki/ca.crt),
@@ -115,7 +126,7 @@
 // read from the process env, then -env-file (default .env); an empty value is unset (D2). A
 // relative state directory resolves against the working directory, which is the repository root
 // under make (D3). init reads -permissions, -streams and -server-conf, add reads -registry-seed,
-// bundle reads -unit and -env-example, pack reads -unit (all repository files, never written); bundle also copies
+// bundle reads -unit and -env-example, pack and publish read -unit (all repository files, never written); bundle also copies
 // AGENT_HEARTBEAT_INTERVAL and LOG_LEVEL into agent.env. init sizes APP's JetStream disk from the streams'
 // max_bytes total, each overridable by <NAME>_MAX_BYTES as provision-streams reads it, plus 64 MiB,
 // and refuses a total above the server conf's max_file_store (spec L1-M2-I08 §6.3, D3, D4). init also
@@ -134,7 +145,7 @@
 // server certificate, a dial, TLS or auth failure, no responder, a reply other than code 200, a
 // non-regular file in the state directory, an invalid secrets/logstore_password, a foreign entry in a
 // pack directory, or check finding an inconsistency); 2 = invalid local input (subcommand, flags, env file, names, publish address, host
-// id, -server other than tls://host:port, -docker-gid, -unit, -env-example, -version, stream definitions,
+// id, -server other than tls://host:port, -docker-gid, -unit, -env-example, -version, -image-id, -platform, stream definitions,
 // server conf, an APP disk above max_file_store, a log store setting, a placeholder secret with
 // PUBLISH_ADDR off loopback). Help exits
 // 0. No seed, private key, JWT, PEM or password is ever written to stdout or stderr; public nkeys are printed
@@ -191,6 +202,7 @@ var subcommands = []subcommand{
 	{name: "check", summary: checkSummary, run: runCheck},
 	{name: "bundle", summary: bundleSummary, run: runBundle},
 	{name: "pack", summary: packSummary, run: runPack},
+	{name: "publish", summary: publishSummary, run: runPublish},
 	{name: "pki", summary: pkiSummary, run: runPKI},
 	{name: "rollback", summary: rollbackSummary, run: runRollback},
 }

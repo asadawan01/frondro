@@ -17,3 +17,5 @@ release/** text eol=lf
 apps/backend/internal/mcp/*.svg text eol=lf
 # The pinned upgrade steps (L2-M4-I06 D11): go:embed and the web panel test read them byte for byte.
 scripts/hostctl/upgrade_steps.txt text eol=lf
+# The lines to paste on a new host: go:embed and the web panel read them byte for byte.
+apps/backend/internal/install/command.txt text eol=lf

@@ -74,6 +74,8 @@ type hostKit struct {
 	central *enrollment.Central
 	pki     natstest.PKI // the listener's certificate and the CA
 	logs    *hostLogs
+	// installDir is what the enrollment listener offers for download; empty, nothing.
+	installDir string
 }
 
 func newHostKit(t *testing.T, client *issuer.Client) *hostKit {
@@ -109,17 +111,26 @@ func (k *hostKit) mustAdmin(method, path, body string, status int) map[string]an
 }
 
 func (k *hostKit) deps() EnrollDeps {
-	return EnrollDeps{Logger: k.fixture.deps.Logger, Issuer: k.fixture.deps.Issuer, Enrollment: k.central}
+	return EnrollDeps{Logger: k.fixture.deps.Logger, Issuer: k.fixture.deps.Issuer, Enrollment: k.central, InstallDir: k.installDir}
 }
 
 // listen serves the enrollment listener as the binary does and returns its address.
 func (k *hostKit) listen() string {
 	k.t.Helper()
+	return k.listenWith(NewEnrollHandler(k.deps()), 0)
+}
+
+// listenWith is listen for another handler, and with another ReadTimeout when it is not 0.
+func (k *hostKit) listenWith(h http.Handler, readTimeout time.Duration) string {
+	k.t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		k.t.Fatal(err)
 	}
-	srv := NewEnrollServer(NewEnrollHandler(k.deps()), k.central, k.fixture.deps.Logger)
+	srv := NewEnrollServer(h, k.central, k.fixture.deps.Logger)
+	if readTimeout != 0 {
+		srv.ReadTimeout = readTimeout
+	}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
