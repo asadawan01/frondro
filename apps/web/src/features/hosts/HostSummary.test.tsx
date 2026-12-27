@@ -105,6 +105,8 @@ describe("HostSummary's host state", () => {
       expect([view.queryByText("About this host") !== null, view.container.querySelector("dd.mono")?.textContent], status).toEqual([true, HOST]);
       await waitFor(() => expect(view.getByTestId("removed-containers").getAttribute("data-state"), status).toBe("empty"));
       expect(view.getByText("Containers removed from this host appear here while their history is kept.")).toBeTruthy();
+      const order = [...view.container.querySelectorAll(".section")].map((el) => ["About this host", "Containers", "Removed — history kept"].find((title) => el.textContent?.startsWith(title)));
+      expect(order, `${status}: the sections' order`).toEqual(["About this host", "Containers", "Removed — history kept"]);
 
       const notice = view.container.querySelector('[data-testid="host-state"] [role="status"]');
       if (status === "online") expect(view.queryByTestId("host-state"), status).toBeNull();

@@ -134,7 +134,7 @@ describe("the sidebar host list", () => {
     expect(listed.queryByTestId("sidebar-hosts-empty")).toBeNull();
     // Roadmap destinations are not offered while the switch is off; the Overview (L1-M4-W03) and
     // History (🔶22, L1-M9-W22) are wired.
-    const hrefs = listed.queryAllByRole("link").map((element) => element.getAttribute("href") ?? "");
+    const hrefs = within(listed.getByTestId("sidebar-nav")).queryAllByRole("link").map((element) => element.getAttribute("href") ?? "");
     expect(hrefs.filter((href) => ["/overview", "/combined", "/events", "/history"].includes(href))).toEqual(["/overview", "/history"]);
     listed.unmount();
 
@@ -171,7 +171,7 @@ describe("the sidebar host list", () => {
     for (const r of rows) {
       expect(read(view, r.host.hostId), r.host.hostId).toEqual({ status: r.status, count: r.count, muted: r.muted, dot: expect.stringMatching(/\w/) });
     }
-    const hrefs = view.queryAllByRole("link").map((a) => a.getAttribute("href") ?? "");
+    const hrefs = within(view.getByTestId("sidebar-nav")).queryAllByRole("link").map((a) => a.getAttribute("href") ?? "");
     expect(hrefs.filter((href) => ["/overview", "/combined", "/events", "/history"].includes(href)), "the switch is off: only the wired Overview and History").toEqual(["/overview", "/history"]);
   });
 
@@ -258,7 +258,8 @@ describe("the drill-down sidebar", () => {
 
   // W07-L1 (AC2; D4, D7, D17) — the URL decides the level: the list outside a host and for a host
   // the fleet does not list; under a member host its column with `Hosts › <name>` and no Overview;
-  // a deep link's row selected by more than colour. Brand, Quick Open and the user menu at both.
+  // a deep link's row selected by more than colour. Brand (a link to the Overview), Quick Open and
+  // the user menu at both.
   it("W07-L1 — the URL decides the level: the list outside a host, that host's column inside it, a deep link's row selected", async () => {
     const view = mount(FLEET);
     join(view.client(), id(1));
@@ -272,7 +273,7 @@ describe("the drill-down sidebar", () => {
         check: () => {
           const column = within(view.getByTestId("containers"));
           expect([column.getByRole("button", { name: "Hosts" }).tagName, column.getByText("Alpha").tagName]).toEqual(["BUTTON", "STRONG"]);
-          expect(view.container.querySelector('a[href="/overview"]'), "no Overview at the host level (D7)").toBeNull();
+          expect(view.queryByRole("link", { name: "Overview" }), "no Overview entry at the host level (D7)").toBeNull();
           expect(containerRows(view).map((row) => row.className.includes("is-active"))).toEqual([false, false]);
         },
       },
@@ -288,6 +289,7 @@ describe("the drill-down sidebar", () => {
       expect(levels(view), row.at).toEqual({ list: !row.column, column: row.column });
       row.check();
       expect(view.container.querySelector(".sidebar__brand")?.textContent, row.at).toBe(APP_NAME);
+      expect(view.getByRole("link", { name: `${APP_NAME}, go to Overview` }).getAttribute("href"), `${row.at}: the brand leads home`).toBe("/overview");
       expect(view.getByRole("button", { name: /Quick Open/ }), row.at).toBeTruthy();
       expect(view.container.querySelector(".user-chip")?.textContent, row.at).toContain("admin");
     }

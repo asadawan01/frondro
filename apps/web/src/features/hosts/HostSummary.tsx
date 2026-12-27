@@ -19,6 +19,9 @@
  * Right after the status notice, an admin finds **Upgrade this host** while that badge says
  * "differs" or "unknown" (`L2-M4-W21` D1): copy-ready commands, following the live version.
  * `HostUpgrade` reads what the one command needs (`L2-M5-W24` D11).
+ *
+ * The sections run About this host, Containers, Removed (the owner's order, 2026-12-26): the removed
+ * list arrives late and can be long, so nothing that is already on screen sits below it.
  */
 
 import { Cpu, Server, SquareActivity } from "lucide-react";
@@ -57,7 +60,22 @@ export function HostSummary({ host, fetchArchived }: { host: Host; fetchArchived
           <HostStatusNotice status={live.status} reasons={live.reasons} />
           <HostUpgrade key={host.hostId} hostId={host.hostId} agentVersion={live.agentVersion} />
 
-          <div className="hint-panel">
+          <div className="section">
+            <div className="group-title t-section">About this host</div>
+            <dl className="card kv">
+              <dt>Host ID</dt>
+              <dd className="mono">{host.hostId}</dd>
+              <dt>Description</dt>
+              <dd>{host.description}</dd>
+              <dt>Agent</dt>
+              <dd>
+                <span data-testid="host-agent-version">{live.agentVersion ?? "—"}</span>
+                <AgentVersionBadge agentVersion={live.agentVersion} />
+              </dd>
+            </dl>
+          </div>
+
+          <div className="section hint-panel">
             <span className="t-body-strong">Containers</span>
             <span className="t-secondary t-footnote">Select one on the left to see its logs and stats</span>
           </div>
@@ -81,21 +99,6 @@ export function HostSummary({ host, fetchArchived }: { host: Host; fetchArchived
               </div>
             </div>
           </Roadmap>
-
-          <div className="section">
-            <div className="group-title t-section">About this host</div>
-            <dl className="card kv">
-              <dt>Host ID</dt>
-              <dd className="mono">{host.hostId}</dd>
-              <dt>Description</dt>
-              <dd>{host.description}</dd>
-              <dt>Agent</dt>
-              <dd>
-                <span data-testid="host-agent-version">{live.agentVersion ?? "—"}</span>
-                <AgentVersionBadge agentVersion={live.agentVersion} />
-              </dd>
-            </dl>
-          </div>
 
           <Roadmap>
             <div className="section">

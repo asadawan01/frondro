@@ -19,8 +19,9 @@
  * the level (D4): under `/hosts/<host_id>/…`, for a host `useFleet()` lists, the whole middle
  * `nav` gives way to that host's container column (`HostColumn`, keyed per host, D16); every other
  * path, an unlisted route host included, shows the list — whose page is a 404 with its own way
- * back. Overview is not shown at the host level (D7): `Hosts` leads to the list, whose first entry
- * it is. Brand, Quick Open and the user menu stay at both levels.
+ * back. The Overview entry is not shown at the host level (D7): `Hosts` leads to the list, whose
+ * first entry it is. Brand, Quick Open and the user menu stay at both levels, and the brand links to
+ * the Overview from every page (the owner's amendment to D7, 2026-12-26).
  *
  * D5: `Hosts` is a button, so it shows the list without navigating by construction. Browsing is
  * derived from the pathname it was chosen at, and any pathname change ends it — no effect, no
@@ -128,8 +129,10 @@ export function Sidebar(): React.JSX.Element {
     <aside className="sidebar" id="sidebar" aria-label="Navigation">
       <div className="sidebar__inner">
         <div className="sidebar__brand">
-          <AppIcon />
-          <span className="sidebar__brand-name">{APP_NAME}</span>
+          <Link href="/overview" className="sidebar__home" aria-label={`${APP_NAME}, go to Overview`}>
+            <AppIcon />
+            <span className="sidebar__brand-name">{APP_NAME}</span>
+          </Link>
         </div>
 
         <button type="button" className="sidebar__search" onClick={openPalette}>

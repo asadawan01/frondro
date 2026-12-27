@@ -64,10 +64,16 @@ html[data-sidebar-resizing] .sidebar__resize::after {
 .sidebar__brand {
   display: flex;
   align-items: center;
-  gap: 10px;
   height: var(--toolbar-h);
   padding: 0 var(--s-3) 0 var(--s-4);
   flex: none;
+}
+/* The mark and the name are one link to the Overview; the rest of the row is not. */
+.sidebar__home {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border-radius: var(--r-md);
 }
 .sidebar__brand-name {
   font-size: var(--text-title3);
