@@ -14,7 +14,7 @@ RUN CGO_ENABLED=0 GOTOOLCHAIN=local go build -trimpath -ldflags "-s -w -X main.v
     -o /out/agent ./apps/agent/cmd/agent
 
 # Pinned by digest; refreshing it is a deliberate edit (spec MVP-M1-A01 R12).
-FROM gcr.io/distroless/static-debian13:nonroot@sha256:e2e927ec666bae08560abb3c55d0659eceabb657f56b6782ab500a9fc7f555e3
+FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
 COPY --from=build /out/agent /agent
 ENTRYPOINT ["/agent"]
 # One version per build (spec L2-M4-I05 D6): the same build arg the ldflags above embed; dev outside the Makefile.
