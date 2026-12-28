@@ -3,7 +3,7 @@
 # Minimal and shell-less (ARCHITECTURE.md §36). No HEALTHCHECK here: compose execs
 # `/backend healthcheck`, which needs no shell or wget (spec MVP-M1-B01 D2).
 
-FROM golang:1.27.0-alpine AS build
+FROM golang:1.27.5-alpine AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download

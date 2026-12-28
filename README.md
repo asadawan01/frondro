@@ -322,7 +322,7 @@ and `make web-deps` done.
 exits 0, so a checkout with only the Go toolchain works. Install them with:
 
 ```sh
-go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.13.2
+go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.14.0
 go install github.com/bufbuild/buf/cmd/buf@v1.73.0
 ```
 

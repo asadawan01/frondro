@@ -186,7 +186,7 @@ lint:
 		go vet ./...; \
 	fi
 	@if ! command -v $(GOLANGCI_LINT) >/dev/null 2>&1; then \
-		echo "make lint: golangci-lint not found on PATH — skipping (install: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.13.2)"; \
+		echo "make lint: golangci-lint not found on PATH — skipping (install: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.14.0)"; \
 		if [ "$(LINT_REQUIRE_GOLANGCI)" = "1" ]; then \
 			echo "make lint: LINT_REQUIRE_GOLANGCI=1 — that skip is a hard failure"; \
 			exit 1; \
