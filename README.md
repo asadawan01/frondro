@@ -40,31 +40,74 @@ https://github.com/user-attachments/assets/84b7d273-a3cb-43f9-93ed-da16a777b3d3
 
 ## Features
 
-- **Live logs, stats and events.** Open a container and its log view shows the last lines, then live output as it
-  arrives. Filter by text, stream or level; pause with Space, jump to the latest line with End. The stats strip and
-  the status badges update live.
-- **Log history back to the first line.** Every container's lines are archived on the central host. Scroll up past
-  the live view, across container recreations, to the first line. Removed containers open read-only
-  ([`docs/operator-runbook.md`](docs/operator-runbook.md) §9).
-- **One search across every host** at `/history`, with a volume chart split by stdout and stderr.
-- **Metrics history.** CPU, memory and network for every sampled container: full detail for 30 days, one point a
-  minute for 100 years. Click a point on a chart to open the logs at that moment
-  ([`docs/operator-runbook.md`](docs/operator-runbook.md) §10). A recreated container's charts continue across
-  its earlier containers, with a labelled line at each redeploy.
-- **Multiple hosts.** Each host runs only an agent, which dials out to the central host
-  ([Multiple hosts](#multiple-hosts)).
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/overview-dark.webp">
+  <img src="docs/images/overview-light.webp" alt="The frondro Overview page with three hosts online and a list of containers needing attention.">
+</picture>
+
+<sub>The Overview: hosts online, containers running, and what needs attention.</sub>
+
+### Live logs, stats and events
+
+Open a container and its log view shows the last lines, then live output as it arrives. Filter by text, stream or
+level; pause with Space, jump to the latest line with End. The stats strip and the status badges update live.
+
+### Log history back to the first line
+
+Every container's lines are archived on the central host. Scroll up past the live view, across container recreations,
+to the first line. Removed containers open read-only ([`docs/operator-runbook.md`](docs/operator-runbook.md) §9).
+
+https://github.com/user-attachments/assets/e042e001-bfa0-409b-b59d-ed2ba827ecf4
+
+<sub>Scrolling past the live view into archived history, across a container recreation, to the first line.</sub>
+
+### One search across every host
+
+Search every host and container at once at `/history`, or narrow it down. A volume chart, split by stdout and stderr,
+shows when it happened; click a bar to zoom into that window.
+
+https://github.com/user-attachments/assets/6e511ccd-1933-4ce7-90b9-bcd76ef6e75b
+
+<sub>One search across every host, with a volume chart split by stdout and stderr.</sub>
+
+### Metrics history, linked to the logs
+
+CPU, memory and network for every sampled container: full detail for 30 days, one point a minute for 100 years. Click
+a point on a chart to open the logs at that moment ([`docs/operator-runbook.md`](docs/operator-runbook.md) §10). A
+recreated container's charts continue across its earlier containers, with a labelled line at each redeploy.
+
+https://github.com/user-attachments/assets/ade084d0-b3d0-4190-ad44-33b99cc77ad7
+
+<sub>An hour of memory history, zoomed to a spike, then straight to the logs from that moment.</sub>
+
+### Add a host with one command
+
+Each host runs only an agent, which dials out to the central host. After a one-time setup of the central host, name
+the new host in the dashboard and paste one command on the server ([Multiple hosts](#multiple-hosts)).
+
+https://github.com/user-attachments/assets/e6d305d6-3be2-4d18-97e4-c430856fa53b
+
+<sub>Adding web-01 from the dashboard: one pasted command, and it's online.</sub>
 
 ## AI, on your terms
 
 Both are off by default, and both use the same eleven read-only tools. They can read your logs; they can't touch
 your hosts.
 
-- **Your own AI client (MCP).** A read-only MCP endpoint lets Claude Code, VS Code, Codex or Kilo Code read logs,
-  stats and history through a token you create ([`docs/mcp.md`](docs/mcp.md)).
-- **The SRE assistant.** Press Investigate on a container: a chat investigates through the same tools and cites the
-  log lines and chart ranges behind every claim ([`docs/sre-agent.md`](docs/sre-agent.md)). It uses an OpenAI API
-  key by default. Signing in with a ChatGPT plan instead is opt-in and for one person only: chats are refused while
-  more than one frondro user exists.
+### Your own AI client (MCP)
+
+A read-only MCP endpoint lets Claude Code, VS Code, Codex or Kilo Code read logs, stats and history through a token
+you create ([`docs/mcp.md`](docs/mcp.md)).
+
+https://github.com/user-attachments/assets/417a28ed-9b80-4ed2-95d4-d6438ebec4b7
+
+<sub>An AI client reading frondro through the read-only MCP tools.</sub>
+
+### The SRE assistant
+
+Press Investigate on a container: a chat investigates through the same tools and cites the log lines and chart ranges
+behind every claim ([`docs/sre-agent.md`](docs/sre-agent.md)). It uses an OpenAI API key by default. Signing in with a
+ChatGPT plan instead is opt-in and for one person only: chats are refused while more than one frondro user exists.
 
 https://github.com/user-attachments/assets/abca22e1-6bd9-4458-8656-d31fe9ba14b5
 
