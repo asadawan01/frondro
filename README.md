@@ -19,7 +19,7 @@
   Read-only · No inbound ports on remote hosts · No telemetry · Free, MIT licensed
 </p>
 
-https://github.com/user-attachments/assets/84b7d273-a3cb-43f9-93ed-da16a777b3d3
+<a href="https://frondro.dev/"><img src="docs/images/hero-live.avif" alt="The frondro dashboard: a sidebar lists the containers on edge-01; a container’s logs stream in with a live CPU, memory and network strip above them; an error line is marked with a red bar and icon."></a>
 
 <sub>Live logs and stats, streaming from a container on edge-01.</sub>
 
@@ -57,7 +57,7 @@ level; pause with Space, jump to the latest line with End. The stats strip and t
 Every container's lines are archived on the central host. Scroll up past the live view, across container recreations,
 to the first line. Removed containers open read-only ([`docs/operator-runbook.md`](docs/operator-runbook.md) §9).
 
-https://github.com/user-attachments/assets/e042e001-bfa0-409b-b59d-ed2ba827ecf4
+<a href="https://frondro.dev/#history"><img src="docs/images/scroll-back.avif" alt="Scrolling up a container’s logs loads older archived lines; a divider names the earlier container; then a removed container opens read-only as Archived."></a>
 
 <sub>Scrolling past the live view into archived history, across a container recreation, to the first line.</sub>
 
@@ -66,7 +66,7 @@ https://github.com/user-attachments/assets/e042e001-bfa0-409b-b59d-ed2ba827ecf4
 Search every host and container at once at `/history`, or narrow it down. A volume chart, split by stdout and stderr,
 shows when it happened; click a bar to zoom into that window.
 
-https://github.com/user-attachments/assets/6e511ccd-1933-4ce7-90b9-bcd76ef6e75b
+<a href="https://frondro.dev/#search"><img src="docs/images/search-all-hosts.avif" alt="On the History page a search for ‘timeout’ returns matches from several hosts and containers; clicking a bar on the volume chart zooms into that window."></a>
 
 <sub>One search across every host, with a volume chart split by stdout and stderr.</sub>
 
@@ -76,7 +76,7 @@ CPU, memory and network for every sampled container: full detail for 30 days, on
 a point on a chart to open the logs at that moment ([`docs/operator-runbook.md`](docs/operator-runbook.md) §10). A
 recreated container's charts continue across its earlier containers, with a labelled line at each redeploy.
 
-https://github.com/user-attachments/assets/ade084d0-b3d0-4190-ad44-33b99cc77ad7
+<a href="https://frondro.dev/#metrics"><img src="docs/images/spike-to-line.avif" alt="The Stats tab switches to 1 hour; a drag across a spike zooms in; clicking a point opens the Logs tab at that time with the line selected."></a>
 
 <sub>An hour of memory history, zoomed to a spike, then straight to the logs from that moment.</sub>
 
@@ -85,7 +85,7 @@ https://github.com/user-attachments/assets/ade084d0-b3d0-4190-ad44-33b99cc77ad7
 Each host runs only an agent, which dials out to the central host. After a one-time setup of the central host, name
 the new host in the dashboard and paste one command on the server ([Multiple hosts](#multiple-hosts)).
 
-https://github.com/user-attachments/assets/e6d305d6-3be2-4d18-97e4-c430856fa53b
+<a href="https://frondro.dev/#hosts"><img src="docs/images/add-host.avif" alt="In Hosts &amp; Agents, Add Host is filled in for web-01; the command is pasted into a terminal on that server; the dashboard then shows that web-01 is online."></a>
 
 <sub>Adding web-01 from the dashboard: one pasted command, and it's online.</sub>
 
@@ -99,7 +99,7 @@ your hosts.
 A read-only MCP endpoint lets Claude Code, VS Code, Codex or Kilo Code read logs, stats and history through a token
 you create ([`docs/mcp.md`](docs/mcp.md)).
 
-https://github.com/user-attachments/assets/417a28ed-9b80-4ed2-95d4-d6438ebec4b7
+<a href="https://frondro.dev/#ai"><img src="docs/images/mcp-client.avif" alt="A token is created in frondro Settings and its config copied; in a terminal an AI coding assistant calls frondro’s MCP tools and summarises the errors it found."></a>
 
 <sub>An AI client reading frondro through the read-only MCP tools.</sub>
 
@@ -109,7 +109,7 @@ Press Investigate on a container: a chat investigates through the same tools and
 behind every claim ([`docs/sre-agent.md`](docs/sre-agent.md)). It uses an OpenAI API key by default. Signing in with a
 ChatGPT plan instead is opt-in and for one person only: chats are refused while more than one frondro user exists.
 
-https://github.com/user-attachments/assets/abca22e1-6bd9-4458-8656-d31fe9ba14b5
+<a href="https://frondro.dev/#ai"><img src="docs/images/investigate.avif" alt="Clicking Investigate slides in a chat panel over the still-streaming container page; the assistant answers with a verdict, a confidence score and clickable citation chips; opening a chip scrolls to its evidence."></a>
 
 <sub>The SRE assistant, open over the live logs; its answer cites the evidence.</sub>
 
