@@ -158,7 +158,7 @@ services:
       start_interval: 1s
 
   centrifugo:
-    image: centrifugo/centrifugo:v6.9.7
+    image: centrifugo/centrifugo:v6.10.6
     command: ["centrifugo", "--config", "/centrifugo/config.json"]
     environment:
       CENTRIFUGO_HTTP_API_KEY: ${CENTRIFUGO_API_KEY:?set CENTRIFUGO_API_KEY in .env (cp .env.example .env)}
